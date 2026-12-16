@@ -1,7 +1,7 @@
 'use client'
 import React, { useState, useRef, useEffect } from 'react'
 import { Languages, Check, Search, Globe, ChevronDown } from 'lucide-react'
-import { INDIAN_LANGUAGES, LanguageInfo } from '@/lib/languages'
+import { LanguageInfo } from '@/lib/languages'
 import { useTranslation } from '@/lib/LanguageContext'
 
 interface LanguageSelectorProps {
@@ -15,11 +15,13 @@ export default function LanguageSelector({
   className = '',
   onSelect,
 }: LanguageSelectorProps) {
-  const { language, setLanguage, currentLang, t } = useTranslation()
+  const { language, primaryLanguage, allowedLanguages, setLanguage, currentLang, t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [activeTab, setActiveTab] = useState<'popular' | 'all'>('popular')
   const dropdownRef = useRef<HTMLDivElement>(null)
+
+  const isRestricted = Boolean(primaryLanguage)
 
   useEffect(() => {
     if (!open) return
@@ -32,18 +34,20 @@ export default function LanguageSelector({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [open])
 
-  const filteredLanguages = INDIAN_LANGUAGES.filter(lang => {
-    if (activeTab === 'popular' && !lang.popular && !search.trim()) {
-      return false
-    }
-    if (!search.trim()) return true
-    const q = search.toLowerCase()
-    return (
-      lang.name.toLowerCase().includes(q) ||
-      lang.nativeName.toLowerCase().includes(q) ||
-      (lang.region && lang.region.toLowerCase().includes(q))
-    )
-  })
+  const filteredLanguages = isRestricted
+    ? allowedLanguages
+    : allowedLanguages.filter(lang => {
+        if (activeTab === 'popular' && !lang.popular && !search.trim()) {
+          return false
+        }
+        if (!search.trim()) return true
+        const q = search.toLowerCase()
+        return (
+          lang.name.toLowerCase().includes(q) ||
+          lang.nativeName.toLowerCase().includes(q) ||
+          (lang.region && lang.region.toLowerCase().includes(q))
+        )
+      })
 
   const handleSelect = (lang: LanguageInfo) => {
     setLanguage(lang.code)
@@ -62,44 +66,48 @@ export default function LanguageSelector({
               {t('common.selectLanguage')}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-lg p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('popular')}
-              className={`px-2.5 py-1 rounded-md transition-all ${
-                activeTab === 'popular'
-                  ? 'bg-orange-500/20 text-orange-300 font-medium'
-                  : 'text-white/60 hover:text-white'
-              }`}
-            >
-              Popular
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('all')}
-              className={`px-2.5 py-1 rounded-md transition-all ${
-                activeTab === 'all'
-                  ? 'bg-orange-500/20 text-orange-300 font-medium'
-                  : 'text-white/60 hover:text-white'
-              }`}
-            >
-              All 22 Languages
-            </button>
+          {!isRestricted && (
+            <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-lg p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('popular')}
+                className={`px-2.5 py-1 rounded-md transition-all ${
+                  activeTab === 'popular'
+                    ? 'bg-orange-500/20 text-orange-300 font-medium'
+                    : 'text-white/60 hover:text-white'
+                }`}
+              >
+                Popular
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('all')}
+                className={`px-2.5 py-1 rounded-md transition-all ${
+                  activeTab === 'all'
+                    ? 'bg-orange-500/20 text-orange-300 font-medium'
+                    : 'text-white/60 hover:text-white'
+                }`}
+              >
+                All 22 Languages
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!isRestricted && (
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" size={15} />
+            <input
+              type="text"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder={t('common.filterLanguages')}
+              className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-orange-500/50"
+            />
           </div>
-        </div>
+        )}
 
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" size={15} />
-          <input
-            type="text"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder={t('common.filterLanguages')}
-            className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-orange-500/50"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+        <div className={`grid gap-2 ${isRestricted ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 max-h-72 overflow-y-auto pr-1'}`}>
           {filteredLanguages.map(lang => {
             const isSelected = language === lang.code
             return (
@@ -160,39 +168,43 @@ export default function LanguageSelector({
               <Globe size={13} className="text-orange-400" />
               <span>{t('common.selectLanguage')}</span>
             </div>
-            <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5 text-[10px]">
-              <button
-                type="button"
-                onClick={() => setActiveTab('popular')}
-                className={`px-2 py-0.5 rounded ${
-                  activeTab === 'popular' ? 'bg-orange-500/20 text-orange-300 font-medium' : 'text-white/50'
-                }`}
-              >
-                Top 10
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={`px-2 py-0.5 rounded ${
-                  activeTab === 'all' ? 'bg-orange-500/20 text-orange-300 font-medium' : 'text-white/50'
-                }`}
-              >
-                All 22
-              </button>
-            </div>
+            {!isRestricted && (
+              <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('popular')}
+                  className={`px-2 py-0.5 rounded ${
+                    activeTab === 'popular' ? 'bg-orange-500/20 text-orange-300 font-medium' : 'text-white/50'
+                  }`}
+                >
+                  Top 10
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('all')}
+                  className={`px-2 py-0.5 rounded ${
+                    activeTab === 'all' ? 'bg-orange-500/20 text-orange-300 font-medium' : 'text-white/50'
+                  }`}
+                >
+                  All 22
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="relative mb-2">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/35" size={13} />
-            <input
-              type="text"
-              autoFocus
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder={t('common.filterLanguages')}
-              className="w-full bg-white/5 border border-white/10 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-orange-500/40"
-            />
-          </div>
+          {!isRestricted && (
+            <div className="relative mb-2">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/35" size={13} />
+              <input
+                type="text"
+                autoFocus
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder={t('common.filterLanguages')}
+                className="w-full bg-white/5 border border-white/10 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-orange-500/40"
+              />
+            </div>
+          )}
 
           <div className="max-h-60 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
             {filteredLanguages.map(lang => {
@@ -223,11 +235,6 @@ export default function LanguageSelector({
                 </button>
               )
             })}
-            {filteredLanguages.length === 0 && (
-              <div className="text-center py-4 text-xs text-white/40">
-                No matching language found
-              </div>
-            )}
           </div>
         </div>
       )}
