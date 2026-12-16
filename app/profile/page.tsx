@@ -43,7 +43,7 @@ export default function ProfilePage() {
     if (status !== 'authenticated') return
     fetch('/api/profile')
       .then(r => (r.ok ? r.json() : null))
-      .then((d: Profile | null) => {
+      .then((d: (Profile & { primaryLanguage?: string | null }) | null) => {
         if (d) {
           setProfile(d)
           setName(d.name)
@@ -55,7 +55,7 @@ export default function ProfilePage() {
       })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [status])
+  }, [status, setLanguage])
 
   const save = useCallback(async () => {
     setSaving(true)

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
+import { getLanguage } from '@/lib/languages'
 import { logger } from '@/lib/logger'
 
 export async function POST(req: NextRequest) {
@@ -12,7 +13,10 @@ export async function POST(req: NextRequest) {
     const email = typeof body.email === 'string' ? body.email.toLowerCase().trim() : ''
     const password = typeof body.password === 'string' ? body.password : ''
     const learningStyle = typeof body.learningStyle === 'string' ? body.learningStyle : null
-    const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : 'en'
+    const language = typeof body.language === 'string' && body.language.trim() ? getLanguage(body.language.trim()).code : 'en'
+    const primaryLanguage = typeof body.primaryLanguage === 'string' && body.primaryLanguage.trim()
+      ? getLanguage(body.primaryLanguage.trim()).code
+      : (language !== 'en' ? language : null)
 
     if (!name || !email || !password) {
       return NextResponse.json({ error: 'Please fill in all required fields.' }, { status: 400 })
@@ -39,8 +43,9 @@ export async function POST(req: NextRequest) {
         password: hashed,
         learningStyle,
         language,
+        primaryLanguage,
       },
-      select: { id: true, email: true, name: true, language: true },
+      select: { id: true, email: true, name: true, language: true, primaryLanguage: true },
     })
 
     logger.info('AUTH', `New user registered successfully`, { userId: user.id, email: user.email })

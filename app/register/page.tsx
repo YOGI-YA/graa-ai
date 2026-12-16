@@ -15,7 +15,7 @@ const LEARNING_STYLES = [
 ]
 
 export default function RegisterPage() {
-  const { t, language } = useTranslation()
+  const { t, language, primaryLanguage } = useTranslation()
   const [form, setForm] = useState({ name: '', email: '', password: '', learningStyle: '' })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -28,7 +28,7 @@ export default function RegisterPage() {
     const res = await fetch('/api/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, language }),
+      body: JSON.stringify({ ...form, language, primaryLanguage }),
     })
     const data = await res.json()
     if (res.ok) {
