@@ -47,3 +47,24 @@ export function isRtlLanguage(code?: string | null): boolean {
   const lang = getLanguage(code)
   return lang.dir === 'rtl'
 }
+
+/**
+ * Once a user selects their starting language, only that language and English
+ * are offered across the app.
+ */
+export function getAllowedLanguages(primaryLanguage?: string | null): LanguageInfo[] {
+  if (!primaryLanguage || !primaryLanguage.trim()) {
+    return INDIAN_LANGUAGES
+  }
+  const primary = getLanguage(primaryLanguage)
+  const english = getLanguage('en')
+  if (primary.code === 'en') {
+    return [english]
+  }
+  return [primary, english]
+}
+
+export function isLanguageAllowed(code: string, primaryLanguage?: string | null): boolean {
+  const clean = getLanguage(code).code
+  return getAllowedLanguages(primaryLanguage).some(l => l.code === clean)
+}
