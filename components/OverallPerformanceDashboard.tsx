@@ -92,7 +92,7 @@ function PerformanceRadar({ metrics }: { metrics: RadarMetric[] }) {
   const scorePoints = useMemo(() => {
     return metrics
       .map((m, i) => {
-        const factor = (m.score || 10) / 100
+        const factor = (m.score ?? 0) / 100
         const r = radius * factor
         const x = center + r * Math.cos(angles[i])
         const y = center + r * Math.sin(angles[i])
@@ -353,11 +353,16 @@ export default function OverallPerformanceDashboard() {
               <Brain size={18} className="text-cyan-400" />
             </div>
             <div className="my-2">
-              <div className="text-3xl font-bold">{data.avgQuizAccuracy}%</div>
+              <div className="text-3xl font-bold">
+                {data.totalQuizzesTaken > 0 ? `${data.avgQuizAccuracy}%` : '—'}
+              </div>
               <p className="text-xs text-white/40 mt-0.5">{data.totalQuizzesTaken} quizzes across all goals</p>
             </div>
             <div className="text-[11px] text-cyan-300/80 bg-cyan-500/10 rounded-lg p-2 border border-cyan-500/20">
-              First-attempt pass: <span className="font-semibold">{data.firstAttemptRate}%</span>
+              First-attempt pass:{' '}
+              <span className="font-semibold">
+                {data.totalQuizzesTaken > 0 ? `${data.firstAttemptRate}%` : '—'}
+              </span>
             </div>
           </div>
 

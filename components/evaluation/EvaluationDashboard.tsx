@@ -101,7 +101,7 @@ function ExtremeRadarChart({ metrics }: { metrics: RadarMetric[] }) {
   const scorePoints = useMemo(() => {
     return metrics
       .map((m, i) => {
-        const factor = (m.score || 10) / 100
+        const factor = (m.score ?? 0) / 100
         const r = radius * factor
         const x = center + r * Math.cos(angles[i])
         const y = center + r * Math.sin(angles[i])
@@ -371,6 +371,17 @@ export default function EvaluationDashboard({ data }: { data: EvaluationData }) 
   const { goal, summary, radarMetrics, modulePerformance, dailyTimeline } = data
   const [activeTab, setActiveTab] = useState<'overview' | 'modules' | 'ledger'>('overview')
 
+  const { strongestDomain, targetFocus } = useMemo(() => {
+    if (!radarMetrics.length || radarMetrics.every(m => m.score === 0)) {
+      return { strongestDomain: '—', targetFocus: '—' }
+    }
+    const sorted = [...radarMetrics].sort((a, b) => b.score - a.score)
+    return {
+      strongestDomain: `${sorted[0].subject} (${sorted[0].score}%)`,
+      targetFocus: `${sorted[sorted.length - 1].subject} (${sorted[sorted.length - 1].score}%)`,
+    }
+  }, [radarMetrics])
+
   return (
     <div className="min-h-screen text-white pb-16">
       <AppNav />
@@ -454,11 +465,16 @@ export default function EvaluationDashboard({ data }: { data: EvaluationData }) 
               <Brain size={18} className="text-cyan-400" />
             </div>
             <div className="my-2">
-              <div className="text-3xl font-bold text-white">{summary.avgQuizAccuracy}%</div>
+              <div className="text-3xl font-bold text-white">
+                {summary.quizzesAttempted > 0 ? `${summary.avgQuizAccuracy}%` : '—'}
+              </div>
               <p className="text-xs text-white/40 mt-0.5">{summary.quizzesAttempted} quizzes taken</p>
             </div>
             <div className="text-[11px] text-cyan-300/80 bg-cyan-500/10 rounded-lg p-2 border border-cyan-500/20">
-              First-attempt pass: <span className="font-semibold">{summary.firstAttemptPassRate}%</span>
+              First-attempt pass:{' '}
+              <span className="font-semibold">
+                {summary.quizzesAttempted > 0 ? `${summary.firstAttemptPassRate}%` : '—'}
+              </span>
             </div>
           </div>
 
@@ -473,7 +489,14 @@ export default function EvaluationDashboard({ data }: { data: EvaluationData }) 
               <p className="text-xs text-white/40 mt-0.5">Lessons & challenges solved</p>
             </div>
             <div className="text-[11px] text-amber-300/80 bg-amber-500/10 rounded-lg p-2 border border-amber-500/20">
-              Completion velocity: <span className="font-semibold">Active Pace</span>
+              Progress:{' '}
+              <span className="font-semibold">
+                {summary.completedDays === 0
+                  ? 'Not started'
+                  : summary.completedDays >= summary.totalDays
+                  ? 'Completed'
+                  : `${summary.overallProgressPct}% complete`}
+              </span>
             </div>
           </div>
 
@@ -515,8 +538,8 @@ export default function EvaluationDashboard({ data }: { data: EvaluationData }) 
               <ExtremeRadarChart metrics={radarMetrics} />
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px] pt-3 border-t border-white/5">
-              <div className="text-white/50">Strongest Domain: <span className="text-cyan-300 font-medium">Conceptual Retention</span></div>
-              <div className="text-white/50 text-right">Target Focus: <span className="text-orange-300 font-medium">Hands-on Execution</span></div>
+              <div className="text-white/50">Strongest Domain: <span className="text-cyan-300 font-medium">{strongestDomain}</span></div>
+              <div className="text-white/50 text-right">Target Focus: <span className="text-orange-300 font-medium">{targetFocus}</span></div>
             </div>
           </div>
 

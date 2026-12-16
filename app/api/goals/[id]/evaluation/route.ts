@@ -41,12 +41,14 @@ export async function GET(
     const milestones = goal.milestones || []
     const quizAttempts = goal.quizAttempts || []
 
-    const totalDays = tasks.length || (milestones.length * 5) || 1
-    const completedTasks = tasks.filter(t => t.completed)
-    const completedDays = completedTasks.length
-    const overallProgressPct = Math.round((completedDays / totalDays) * 100)
+    const usingMilestonesOnly = tasks.length === 0
+    const totalDays = usingMilestonesOnly ? milestones.length : tasks.length
+    const completedDays = usingMilestonesOnly
+      ? milestones.filter(m => m.status === 'COMPLETED').length
+      : tasks.filter(t => t.completed).length
+    const overallProgressPct = totalDays > 0 ? Math.round((completedDays / totalDays) * 100) : 0
 
-    // Calculate Quiz attempts map: best and latest per day
+    // Calculate Quiz attempts map: latest score + total attempt count per day
     const dayQuizMap = new Map<number, { latestScore: number; latestTotal: number; passed: boolean; attemptsCount: number }>()
     for (const attempt of quizAttempts) {
       if (!dayQuizMap.has(attempt.day)) {
@@ -62,7 +64,6 @@ export async function GET(
       }
     }
 
-    // Daily breakdown for extreme graphs
     let totalQuizScore = 0
     let totalQuizMax = 0
     let totalQuizzesAttempted = 0
@@ -70,7 +71,6 @@ export async function GET(
 
     const dailyTimeline = tasks.map(task => {
       const q = dayQuizMap.get(task.day)
-      const hasQuiz = Boolean(q)
       const quizPct = q && q.latestTotal > 0 ? Math.round((q.latestScore / q.latestTotal) * 100) : null
 
       if (q) {
@@ -80,7 +80,6 @@ export async function GET(
         if (q.passed && q.attemptsCount === 1) firstAttemptPassCount += 1
       }
 
-      // Practice marks: 100 if task completed, 0 otherwise
       const practiceMarks = task.completed ? 100 : 0
       const compositeScore = quizPct !== null
         ? Math.round(quizPct * 0.5 + practiceMarks * 0.5)
@@ -102,37 +101,46 @@ export async function GET(
       }
     })
 
-    const avgQuizAccuracy = totalQuizMax > 0 ? Math.round((totalQuizScore / totalQuizMax) * 100) : (completedDays > 0 ? 85 : 0)
+    // Strictly real metrics — zero fabricated defaults
+    const avgQuizAccuracy = totalQuizMax > 0 ? Math.round((totalQuizScore / totalQuizMax) * 100) : 0
     const practicePassRate = totalDays > 0 ? Math.round((completedDays / totalDays) * 100) : 0
-    const firstAttemptRate = totalQuizzesAttempted > 0 ? Math.round((firstAttemptPassCount / totalQuizzesAttempted) * 100) : 80
+    const firstAttemptRate = totalQuizzesAttempted > 0 ? Math.round((firstAttemptPassCount / totalQuizzesAttempted) * 100) : 0
 
-    // Calculate Module / Milestone Breakdown
+    // Module / Milestone Breakdown
     const modulePerformance = milestones.map((m, idx) => {
-      // Find matching tasks by phase name or proportional day range
-      const tasksInMilestone = tasks.filter(t => (t.phase && t.phase.toLowerCase().includes(m.title.toLowerCase())) ||
-        (m.title.toLowerCase().includes(t.phase?.toLowerCase() || ''))
+      const tasksInMilestone = tasks.filter(
+        t =>
+          (t.phase && t.phase.toLowerCase().includes(m.title.toLowerCase())) ||
+          (t.phase && m.title.toLowerCase().includes(t.phase.toLowerCase()))
       )
 
-      // Fallback: chunk tasks across milestones evenly if phases aren't strictly tagged
       const effectiveTasks = tasksInMilestone.length > 0
         ? tasksInMilestone
-        : tasks.slice(Math.floor((idx / milestones.length) * tasks.length), Math.floor(((idx + 1) / milestones.length) * tasks.length))
+        : tasks.slice(
+            Math.floor((idx / Math.max(1, milestones.length)) * tasks.length),
+            Math.floor(((idx + 1) / Math.max(1, milestones.length)) * tasks.length)
+          )
 
-      const modTotal = effectiveTasks.length || 1
-      const modCompleted = effectiveTasks.filter(t => t.completed).length
-      const modPct = Math.round((modCompleted / modTotal) * 100)
+      const modTotal = usingMilestonesOnly ? 1 : effectiveTasks.length
+      const modCompleted = usingMilestonesOnly
+        ? (m.status === 'COMPLETED' ? 1 : 0)
+        : effectiveTasks.filter(t => t.completed).length
+      const modPct = modTotal > 0 ? Math.round((modCompleted / modTotal) * 100) : 0
 
-      const modQuizzes = effectiveTasks.map(t => dayQuizMap.get(t.day)).filter(Boolean)
-      const modQuizAvg = modQuizzes.length > 0
-        ? Math.round((modQuizzes.reduce((acc, q) => acc + ((q!.latestScore / q!.latestTotal) * 100), 0) / modQuizzes.length))
-        : (modCompleted > 0 ? 90 : 0)
+      const modQuizzes = effectiveTasks
+        .map(t => dayQuizMap.get(t.day))
+        .filter((q): q is NonNullable<typeof q> => Boolean(q && q.latestTotal > 0))
+      const hasModQuiz = modQuizzes.length > 0
+      const modQuizAvg = hasModQuiz
+        ? Math.round(modQuizzes.reduce((acc, q) => acc + (q.latestScore / q.latestTotal) * 100, 0) / modQuizzes.length)
+        : 0
 
-      const modMarks = Math.round((modPct * 0.5) + (modQuizAvg * 0.5))
+      const modMarks = hasModQuiz ? Math.round(modPct * 0.5 + modQuizAvg * 0.5) : modPct
 
       let masteryLevel: 'Mastered' | 'Proficient' | 'Developing' | 'Pending' = 'Pending'
-      if (modPct === 100 && modQuizAvg >= 80) masteryLevel = 'Mastered'
-      else if (modPct >= 60 || modQuizAvg >= 70) masteryLevel = 'Proficient'
-      else if (modPct > 0 || modQuizAvg > 0) masteryLevel = 'Developing'
+      if (modPct === 100 && (!hasModQuiz || modQuizAvg >= 80)) masteryLevel = 'Mastered'
+      else if (modPct >= 60 || (hasModQuiz && modQuizAvg >= 70)) masteryLevel = 'Proficient'
+      else if (modPct > 0 || hasModQuiz) masteryLevel = 'Developing'
 
       return {
         id: m.id,
@@ -149,29 +157,33 @@ export async function GET(
       }
     })
 
-    // 5-Dimension Radar Mastery Metrics (0-100)
+    const avgModuleMarks = modulePerformance.length > 0
+      ? Math.round(modulePerformance.reduce((a, b) => a + b.moduleMarks, 0) / modulePerformance.length)
+      : overallProgressPct
+
+    // 5-Dimension Radar Mastery Metrics (strictly 0-100, no artificial floor)
     const radarMetrics = [
-      { subject: 'Conceptual Retention', score: Math.max(10, avgQuizAccuracy), fullMark: 100 },
-      { subject: 'Hands-on Execution', score: Math.max(10, practicePassRate), fullMark: 100 },
-      { subject: 'Curriculum Pacing', score: Math.max(10, overallProgressPct), fullMark: 100 },
-      { subject: 'First-Attempt Precision', score: Math.max(10, firstAttemptRate), fullMark: 100 },
-      { subject: 'Module Mastery', score: Math.max(10, Math.round(modulePerformance.reduce((a, b) => a + b.moduleMarks, 0) / (modulePerformance.length || 1))), fullMark: 100 },
+      { subject: 'Conceptual Retention', score: avgQuizAccuracy, fullMark: 100 },
+      { subject: 'Hands-on Execution', score: practicePassRate, fullMark: 100 },
+      { subject: 'Curriculum Pacing', score: overallProgressPct, fullMark: 100 },
+      { subject: 'First-Attempt Precision', score: firstAttemptRate, fullMark: 100 },
+      { subject: 'Module Mastery', score: avgModuleMarks, fullMark: 100 },
     ]
 
-    // Overall composite readiness score (0-100)
     const readinessScore = Math.round(
-      (radarMetrics.reduce((acc, r) => acc + r.score, 0) / radarMetrics.length)
+      radarMetrics.reduce((acc, r) => acc + r.score, 0) / radarMetrics.length
     )
 
-    // Letter grade
-    let grade = 'B'
-    if (readinessScore >= 92) grade = 'A+'
-    else if (readinessScore >= 85) grade = 'A'
-    else if (readinessScore >= 78) grade = 'B+'
-    else if (readinessScore >= 70) grade = 'B'
-    else if (readinessScore >= 60) grade = 'C+'
-    else if (readinessScore >= 50) grade = 'C'
-    else grade = 'In Progress'
+    let grade = 'N/A'
+    if (completedDays > 0 || totalQuizzesAttempted > 0) {
+      if (readinessScore >= 92) grade = 'A+'
+      else if (readinessScore >= 85) grade = 'A'
+      else if (readinessScore >= 78) grade = 'B+'
+      else if (readinessScore >= 70) grade = 'B'
+      else if (readinessScore >= 60) grade = 'C+'
+      else if (readinessScore >= 50) grade = 'C'
+      else grade = 'In Progress'
+    }
 
     logger.info('EVALUATION', 'Generated evaluation metrics', {
       goalId: id,
@@ -194,7 +206,7 @@ export async function GET(
       summary: {
         totalDays,
         completedDays,
-        remainingDays: totalDays - completedDays,
+        remainingDays: Math.max(0, totalDays - completedDays),
         overallProgressPct,
         readinessScore,
         grade,
