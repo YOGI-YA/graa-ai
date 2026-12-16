@@ -89,6 +89,22 @@ export function ensureDatabaseSchema(): Promise<void> {
       `)
       await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "RoadmapRequest_userId_status_idx" ON "RoadmapRequest"("userId", "status");`)
       await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "RoadmapRequest_status_createdAt_idx" ON "RoadmapRequest"("status", "createdAt");`)
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "LoginOtp" (
+          "id" TEXT NOT NULL,
+          "userId" TEXT NOT NULL,
+          "otpHash" TEXT,
+          "expiresAt" TIMESTAMP(3),
+          "attempts" INTEGER NOT NULL DEFAULT 0,
+          "lockedUntil" TIMESTAMP(3),
+          "proofHash" TEXT,
+          "proofExpiresAt" TIMESTAMP(3),
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "LoginOtp_pkey" PRIMARY KEY ("id"),
+          CONSTRAINT "LoginOtp_userId_key" UNIQUE ("userId"),
+          CONSTRAINT "LoginOtp_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+        );
+      `)
       globalForPrisma.schemaEnsured = true
       logger.info('DB', 'Database schema successfully verified and patched.')
     } catch (err) {

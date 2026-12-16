@@ -24,7 +24,7 @@ export default function AppNav({ firstName, onNewGoal }: AppNavProps) {
   const NAV_ITEMS = [
     { href: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, match: (p: string) => p === '/dashboard' },
     { href: '/goals', label: t('nav.goals'), icon: Target, match: (p: string) => p === '/goals' || p.startsWith('/goals/') },
-    ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: ShieldCheck, match: (p: string) => p.startsWith('/admin') }] : []),
+    ...(isAdmin ? [{ href: '/digital/icfai/admin', label: 'Admin', icon: ShieldCheck, match: (p: string) => p.startsWith('/digital/icfai/admin') }] : []),
   ]
 
   useEffect(() => {

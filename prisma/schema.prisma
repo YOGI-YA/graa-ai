@@ -19,8 +19,22 @@ model User {
   role            UserRole         @default(USER)
   goals           Goal[]
   roadmapRequests RoadmapRequest[]
+  loginOtp        LoginOtp?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
+}
+
+model LoginOtp {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpHash        String?
+  expiresAt      DateTime?
+  attempts       Int       @default(0)
+  lockedUntil    DateTime?
+  proofHash      String?
+  proofExpiresAt DateTime?
+  updatedAt      DateTime  @updatedAt
 }
 
 model Goal {

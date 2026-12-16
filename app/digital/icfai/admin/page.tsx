@@ -60,7 +60,7 @@ export default function AdminPage() {
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/api/admin/roadmap-requests')
+      const res = await fetch('/api/digital/icfai/admin/roadmap-requests')
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to load requests')
       setRequests(data.requests || [])
@@ -74,7 +74,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (status !== 'authenticated' || !isAdmin) return
     let active = true
-    fetch('/api/admin/roadmap-requests')
+    fetch('/api/digital/icfai/admin/roadmap-requests')
       .then(async res => {
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || 'Failed to load requests')
@@ -92,7 +92,7 @@ export default function AdminPage() {
   const handleAction = async (requestId: string, action: 'APPROVE' | 'REJECT') => {
     setProcessingId(requestId)
     try {
-      const res = await fetch('/api/admin/roadmap-requests', {
+      const res = await fetch('/api/digital/icfai/admin/roadmap-requests', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

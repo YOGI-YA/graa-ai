@@ -7,6 +7,7 @@ declare module 'next-auth' {
       language?: string
       primaryLanguage?: string | null
       role?: 'USER' | 'ADMIN'
+      otpVerified?: boolean
     } & DefaultSession['user']
   }
 }
