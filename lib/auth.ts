@@ -4,6 +4,7 @@ import GoogleProvider from 'next-auth/providers/google'
 import bcrypt from 'bcryptjs'
 import { prisma, ensureDatabaseSchema } from './prisma'
 import { logger } from './logger'
+import { resolveUserRole } from './admin'
 
 const providers: NextAuthOptions['providers'] = [
   CredentialsProvider({
@@ -83,18 +84,24 @@ export const authOptions: NextAuthOptions = {
         if (account?.provider === 'google' && token.email) {
           const dbUser = await prisma.user.findUnique({
             where: { email: token.email.toLowerCase().trim() },
-            select: { id: true, language: true },
+            select: { id: true, email: true, language: true, primaryLanguage: true, role: true },
           })
           if (dbUser) {
             token.id = dbUser.id
             token.language = dbUser.language || 'en'
+            token.primaryLanguage = dbUser.primaryLanguage ?? null
+            token.role = resolveUserRole(dbUser.role, dbUser.email)
           }
-        } else if (token.id && !token.language) {
+        } else if (token.id) {
           const dbUser = await prisma.user.findUnique({
             where: { id: token.id as string },
-            select: { language: true },
+            select: { email: true, language: true, primaryLanguage: true, role: true },
           })
-          if (dbUser) token.language = dbUser.language || 'en'
+          if (dbUser) {
+            if (!token.language) token.language = dbUser.language || 'en'
+            token.primaryLanguage = dbUser.primaryLanguage ?? null
+            token.role = resolveUserRole(dbUser.role, dbUser.email)
+          }
         }
       } catch (err) {
         logger.error('AUTH', 'Error in JWT callback', err)
@@ -105,6 +112,8 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         session.user.id = token.id as string
         session.user.language = (token.language as string) || 'en'
+        session.user.primaryLanguage = (token.primaryLanguage as string | null) ?? null
+        session.user.role = (token.role as 'USER' | 'ADMIN') || resolveUserRole(undefined, session.user.email)
       }
       return session
     },
