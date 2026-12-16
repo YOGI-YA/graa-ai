@@ -13,7 +13,7 @@ export default function FirstTimeLanguageModal({
   isOpen,
   onClose,
 }: FirstTimeLanguageModalProps) {
-  const { language, setLanguage, t } = useTranslation()
+  const { language, setPrimaryLanguage } = useTranslation()
   const [selectedCode, setSelectedCode] = useState<string>(language || 'en')
   const [search, setSearch] = useState('')
   const [tab, setTab] = useState<'popular' | 'all'>('popular')
@@ -42,7 +42,7 @@ export default function FirstTimeLanguageModal({
   const selectedLangObj = getLanguage(selectedCode)
 
   const handleConfirm = () => {
-    setLanguage(selectedCode)
+    setPrimaryLanguage(selectedCode)
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('graa_language_prompted', 'true')
@@ -52,7 +52,7 @@ export default function FirstTimeLanguageModal({
   }
 
   const handleEnglishDefault = () => {
-    setLanguage('en')
+    setPrimaryLanguage('en')
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('graa_language_prompted', 'true')
@@ -127,7 +127,7 @@ export default function FirstTimeLanguageModal({
             </div>
 
             <span className="text-[11px] text-white/40 hidden sm:inline">
-              Can be changed anytime in Profile
+              Switch between this &amp; English anytime
             </span>
           </div>
 
@@ -202,7 +202,7 @@ export default function FirstTimeLanguageModal({
         <div className="relative z-10 pt-4 border-t border-white/8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 text-[11px] text-white/45">
             <ShieldCheck size={13} className="text-emerald-400" />
-            <span>Switch language anytime from Profile</span>
+            <span>Your workspace will offer your chosen language &amp; English</span>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
