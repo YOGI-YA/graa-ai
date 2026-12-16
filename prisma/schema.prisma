@@ -8,16 +8,19 @@ datasource db {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  name          String
-  password      String?
-  image         String?
-  learningStyle String?
-  language      String    @default("en")
-  goals         Goal[]
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id              String           @id @default(cuid())
+  email           String           @unique
+  name            String
+  password        String?
+  image           String?
+  learningStyle   String?
+  language        String           @default("en")
+  primaryLanguage String?
+  role            UserRole         @default(USER)
+  goals           Goal[]
+  roadmapRequests RoadmapRequest[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 }
 
 model Goal {
@@ -44,19 +47,20 @@ model Goal {
 }
 
 model Task {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   day         Int
   week        Int?
   phase       String?
   title       String
   description String
-  type        String   @default("lesson")
+  type        String    @default("lesson")
   platform    String?
   url         String?
-  completed   Boolean  @default(false)
+  completed   Boolean   @default(false)
+  completedAt DateTime?
   goalId      String
-  goal        Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now())
+  goal        Goal      @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
 
   @@index([goalId])
   @@index([goalId, day])
@@ -156,4 +160,34 @@ enum MilestoneStatus {
   IN_PROGRESS
   COMPLETED
   SKIPPED
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum RoadmapRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  USED
+}
+
+model RoadmapRequest {
+  id             String               @id @default(cuid())
+  userId         String
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  requestedTitle String?
+  reason         String
+  status         RoadmapRequestStatus @default(PENDING)
+  adminNote      String?
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  usedGoalId     String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([userId, status])
+  @@index([status, createdAt])
 }

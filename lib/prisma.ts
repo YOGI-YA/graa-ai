@@ -44,10 +44,51 @@ export function ensureDatabaseSchema(): Promise<void> {
 
   schemaPromise = (async () => {
     try {
-      // Safely ensure new columns exist in PostgreSQL without breaking existing tables
+      // Safely ensure new columns and tables exist in PostgreSQL without breaking existing tables
       await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "language" TEXT DEFAULT 'en';`)
       await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "learningStyle" TEXT;`)
+      await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "primaryLanguage" TEXT;`)
+      await prisma.$executeRawUnsafe(`
+        DO $$ BEGIN
+          CREATE TYPE "UserRole" AS ENUM ('USER', 'ADMIN');
+        EXCEPTION
+          WHEN duplicate_object THEN NULL;
+        END $$;
+      `)
+      await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "role" "UserRole" NOT NULL DEFAULT 'USER';`)
       await prisma.$executeRawUnsafe(`ALTER TABLE "Goal" ADD COLUMN IF NOT EXISTS "language" TEXT DEFAULT 'en';`)
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Task" ADD COLUMN IF NOT EXISTS "completedAt" TIMESTAMP(3);`)
+      await prisma.$executeRawUnsafe(`
+        UPDATE "User"
+        SET "primaryLanguage" = "language"
+        WHERE "primaryLanguage" IS NULL AND "language" IS NOT NULL AND "language" <> 'en';
+      `)
+      await prisma.$executeRawUnsafe(`
+        DO $$ BEGIN
+          CREATE TYPE "RoadmapRequestStatus" AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'USED');
+        EXCEPTION
+          WHEN duplicate_object THEN NULL;
+        END $$;
+      `)
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "RoadmapRequest" (
+          "id" TEXT NOT NULL,
+          "userId" TEXT NOT NULL,
+          "requestedTitle" TEXT,
+          "reason" TEXT NOT NULL,
+          "status" "RoadmapRequestStatus" NOT NULL DEFAULT 'PENDING',
+          "adminNote" TEXT,
+          "reviewedBy" TEXT,
+          "reviewedAt" TIMESTAMP(3),
+          "usedGoalId" TEXT,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "RoadmapRequest_pkey" PRIMARY KEY ("id"),
+          CONSTRAINT "RoadmapRequest_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+        );
+      `)
+      await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "RoadmapRequest_userId_status_idx" ON "RoadmapRequest"("userId", "status");`)
+      await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "RoadmapRequest_status_createdAt_idx" ON "RoadmapRequest"("status", "createdAt");`)
       globalForPrisma.schemaEnsured = true
       logger.info('DB', 'Database schema successfully verified and patched.')
     } catch (err) {
