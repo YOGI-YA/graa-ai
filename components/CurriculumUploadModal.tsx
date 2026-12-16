@@ -24,7 +24,6 @@ import {
   Compass,
   Lightbulb,
 } from 'lucide-react'
-import { INDIAN_LANGUAGES } from '@/lib/languages'
 import { useTranslation } from '@/lib/LanguageContext'
 import type { Goal } from '@/types/goal'
 import { notify } from '@/components/Toast'
@@ -55,7 +54,7 @@ export default function CurriculumUploadModal({
   onCreated: (goal: Goal) => void
 }) {
   const router = useRouter()
-  const { t, language } = useTranslation()
+  const { t, language, allowedLanguages } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [file, setFile] = useState<File | null>(null)
@@ -537,7 +536,7 @@ export default function CurriculumUploadModal({
                   onChange={e => setSelectedLanguage(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
                 >
-                  {INDIAN_LANGUAGES.map(lang => (
+                  {allowedLanguages.map(lang => (
                     <option key={lang.code} value={lang.code} className="bg-[#121217]">
                       {lang.name} ({lang.nativeName})
                     </option>

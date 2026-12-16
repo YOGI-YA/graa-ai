@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUp, BookOpen, CalendarDays, Check, Globe, Loader2, Route, Sparkles, UploadCloud } from 'lucide-react'
 import type { Goal } from '@/types/goal'
 import { useTranslation } from '@/lib/LanguageContext'
-import { INDIAN_LANGUAGES } from '@/lib/languages'
 import CurriculumUploadModal from '@/components/CurriculumUploadModal'
 
 interface DraftMilestone {
@@ -46,7 +45,7 @@ const SKILL_LEVELS = ['beginner', 'intermediate', 'advanced']
 
 export default function EmptyRoadmapBuilder({ onCreated }: { onCreated: (goal: Goal) => void }) {
   const router = useRouter()
-  const { language, t } = useTranslation()
+  const { language, allowedLanguages, t } = useTranslation()
   const [prompt, setPrompt] = useState('')
   const [days, setDays] = useState('')
   const [skillLevel, setSkillLevel] = useState('')
@@ -179,7 +178,7 @@ export default function EmptyRoadmapBuilder({ onCreated }: { onCreated: (goal: G
                     className="bg-transparent text-xs text-white/70 focus:outline-none cursor-pointer max-w-[110px]"
                     aria-label="Roadmap Language"
                   >
-                    {INDIAN_LANGUAGES.map(l => (
+                    {allowedLanguages.map(l => (
                       <option key={l.code} value={l.code} className="bg-[#15151a]">
                         {l.nativeName} ({l.name})
                       </option>

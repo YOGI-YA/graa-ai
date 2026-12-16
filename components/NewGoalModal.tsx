@@ -3,14 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { X, Loader2, Brain, Sparkles, Globe, UploadCloud } from 'lucide-react'
 import type { Goal } from '@/types/goal'
 import { useTranslation } from '@/lib/LanguageContext'
-import { INDIAN_LANGUAGES } from '@/lib/languages'
 import CurriculumUploadModal from '@/components/CurriculumUploadModal'
 
 const CATEGORIES = ['Programming', 'Data Science', 'Design', 'Language', 'Business', 'Mathematics', 'Science', 'Arts', 'Health', 'Other']
 const SKILL_LEVELS = ['beginner', 'intermediate', 'advanced']
 
 export default function NewGoalModal({ onClose, onCreated }: { onClose: () => void; onCreated: (goal: Goal) => void }) {
-  const { t, language } = useTranslation()
+  const { t, language, allowedLanguages } = useTranslation()
   const [showCurriculumUpload, setShowCurriculumUpload] = useState(false)
   const [form, setForm] = useState({
     title: '',
@@ -169,9 +168,9 @@ export default function NewGoalModal({ onClose, onCreated }: { onClose: () => vo
                 onChange={e => setForm(f => ({ ...f, language: e.target.value }))}
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-orange-500 transition-colors text-sm"
               >
-                {INDIAN_LANGUAGES.map(l => (
+                {allowedLanguages.map(l => (
                   <option key={l.code} value={l.code} className="bg-gray-900">
-                    {l.nativeName} ({l.name}) {l.popular ? '★' : ''}
+                    {l.nativeName} ({l.name})
                   </option>
                 ))}
               </select>
