@@ -27,13 +27,16 @@ export interface VideoResult {
 
 export interface SearchVideoContext {
   goalTitle?: string
+  phase?: string
   category?: string
   description?: string
   language?: string
+  strictLanguage?: boolean
 }
 
 export interface GatherSourcesOptions {
   goalTitle?: string
+  phase?: string
   category?: string
   description?: string
   language?: string
@@ -128,6 +131,7 @@ interface RawCandidate {
   durationSec: number
   views: number
   channel?: string
+  snippet?: string
 }
 
 function parseDuration(text?: string): number {
@@ -137,9 +141,119 @@ function parseDuration(text?: string): number {
   return parts.reduce((acc, n) => acc * 60 + n, 0)
 }
 
-/**
- * Scrape raw candidate videos from YouTube search results for a given query.
- */
+function cleanTopicForSearch(topic: string): string {
+  return topic
+    .replace(/^(day|week|module|unit|phase|chapter|lesson)\s*\d+\s*[:\-–—.]\s*/i, '')
+    .replace(/[^\p{L}\p{N}\s+#./-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function extractConciseSubject(goalTitle: string, category: string): string {
+  const cleaned = goalTitle
+    .replace(/\.(pdf|docx?|txt|md)$/i, '')
+    .replace(/\b[A-Z]{2,5}[-_\s]?\d{2,4}[A-Z]?\b/g, ' ')
+    .replace(/\b(syllabus|curriculum|roadmap|complete|comprehensive|mastery|course|semester|sem|unit|module|b\.?tech|m\.?tech|bca|mca|bsc|msc|year|part)\b/gi, ' ')
+    .replace(/\b\d+\s*(days?|weeks?|months?)\b/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s+#./-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const words = cleaned.split(/\s+/).filter(Boolean).slice(0, 4).join(' ')
+  return words || category.trim()
+}
+
+function scoreCandidateForRanking(
+  c: RawCandidate,
+  cleanTopic: string,
+  conciseSubject: string
+): number {
+  const titleLower = c.title.toLowerCase()
+  const topicLower = cleanTopic.toLowerCase()
+  const combinedText = `${c.title} ${c.snippet || ''}`
+
+  const topicKeywords = extractKeywords(cleanTopic)
+  const textKeywords = new Set(extractKeywords(combinedText))
+  const overlapCount = topicKeywords.filter(w => textKeywords.has(w)).length
+  const topicCoverage = topicKeywords.length > 0 ? overlapCount / topicKeywords.length : 0
+
+  const exactPhraseBonus = topicLower.length >= 4 && titleLower.includes(topicLower) ? 10 : 0
+
+  const subjectKeywords = extractKeywords(conciseSubject)
+  const subjectHits = subjectKeywords.filter(w => textKeywords.has(w)).length
+  const subjectBonus = subjectKeywords.length > 0 ? (subjectHits / subjectKeywords.length) * 2.0 : 0
+
+  const isOverviewTopic = /\b(overview|introduction|intro|basics|fundamentals|getting started|full course|summary)\b/i.test(cleanTopic)
+  const isMegaCompilation = /\b(one shot|oneshot|full course|complete course|complete syllabus|marathon|in 1 video|in one video)\b/i.test(c.title)
+  const compilationPenalty = !isOverviewTopic && isMegaCompilation ? -3.0 : 0
+
+  const dur = c.durationSec
+  const durationScore =
+    dur === 0 ? 0.2
+      : dur < 90 ? -6.0
+      : dur <= 240 ? 0.5
+      : dur <= 2700 ? 1.8
+      : dur <= 5400 ? 0.6
+      : (!isOverviewTopic ? -2.0 : 0.4)
+
+  const viewBonus = c.views > 0 ? Math.min(1.5, Math.log10(c.views + 1) / 5) : 0
+
+  return exactPhraseBonus + topicCoverage * 6.0 + subjectBonus + durationScore + viewBonus + compilationPenalty
+}
+
+function extractRunsText(node: unknown): string {
+  if (!node || typeof node !== 'object') return ''
+  const n = node as { simpleText?: string; runs?: Array<{ text?: string }> }
+  if (typeof n.simpleText === 'string') return n.simpleText.trim()
+  if (Array.isArray(n.runs)) return n.runs.map(r => r?.text || '').join('').trim()
+  return ''
+}
+
+function collectVideoRenderers(node: unknown, out: RawCandidate[], seen: Set<string>, maxResults: number) {
+  if (!node || typeof node !== 'object' || out.length >= maxResults) return
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      if (out.length >= maxResults) break
+      collectVideoRenderers(item, out, seen, maxResults)
+    }
+    return
+  }
+
+  const obj = node as Record<string, unknown>
+  if (obj.videoRenderer && typeof obj.videoRenderer === 'object') {
+    const vr = obj.videoRenderer as Record<string, unknown>
+    const videoId = typeof vr.videoId === 'string' ? vr.videoId : ''
+    const title = extractRunsText(vr.title)
+    if (videoId && title && !seen.has(videoId)) {
+      const lengthText = extractRunsText(vr.lengthText)
+      const durationSec = parseDuration(lengthText)
+      const isShort = /#shorts\b/i.test(title) || (durationSec > 0 && durationSec < 60)
+      const isLive = !lengthText && /LIVE/i.test(extractRunsText(vr.thumbnailOverlays))
+      if (!isShort && !isLive) {
+        seen.add(videoId)
+        const channel = extractRunsText(vr.ownerText) || extractRunsText(vr.longBylineText) || extractRunsText(vr.shortBylineText) || undefined
+        const viewsText = extractRunsText(vr.viewCountText)
+        const views = viewsText ? parseInt(viewsText.replace(/[^0-9]/g, ''), 10) || 0 : 0
+        const detailedSnippets = Array.isArray(vr.detailedMetadataSnippets)
+          ? vr.detailedMetadataSnippets
+              .map(s => extractRunsText((s as Record<string, unknown>)?.snippetText))
+              .filter(Boolean)
+              .join(' ')
+          : ''
+        const snippet = detailedSnippets || extractRunsText(vr.descriptionSnippet) || undefined
+
+        out.push({ videoId, title, durationSec, views, channel, snippet })
+      }
+    }
+  }
+
+  for (const val of Object.values(obj)) {
+    if (out.length >= maxResults) break
+    if (val && typeof val === 'object') {
+      collectVideoRenderers(val, out, seen, maxResults)
+    }
+  }
+}
+
 /**
  * Extract channel name from a YouTube HTML snippet surrounding a videoRenderer.
  * Looks for "ownerText" or "longBylineText" patterns.
@@ -167,32 +281,50 @@ async function fetchYouTubeCandidates(query: string, maxResults = 10): Promise<R
     })
     const html = res.data as string
 
-    // Pull videoRenderer blocks: id + title + (lengthText) + (viewCount).
-    const re = /"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,900}?"title":\{"runs":\[\{"text":"([^"]+)"[\s\S]{0,600}?(?:"lengthText":\{[^}]*?"simpleText":"([0-9:]+)")?[\s\S]{0,400}?(?:"viewCountText":\{[^}]*?"simpleText":"([^"]*)")?/g
-
+    // 1. Prefer structured ytInitialData JSON extraction for accurate title, channel, duration & snippet
     const seen = new Set<string>()
     const candidates: RawCandidate[] = []
+    const jsonMatch =
+      html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) ||
+      html.match(/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/)
+    if (jsonMatch?.[1]) {
+      try {
+        const parsed = JSON.parse(jsonMatch[1])
+        collectVideoRenderers(parsed, candidates, seen, maxResults)
+      } catch {
+        // fall through to regex parser
+      }
+    }
+
+    if (candidates.length > 0) {
+      return candidates
+    }
+
+    // 2. Regex fallback if ytInitialData wasn't matched
+    const re = /"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,900}?"title":\{"runs":\[\{"text":"([^"]+)"[\s\S]{0,600}?(?:"lengthText":\{[^}]*?"simpleText":"([0-9:]+)")?[\s\S]{0,400}?(?:"viewCountText":\{[^}]*?"simpleText":"([^"]*)")?/g
+
     let m: RegExpExecArray | null
     while ((m = re.exec(html)) && candidates.length < maxResults) {
       const [fullMatch, videoId, rawTitle, lengthText, viewsText] = m
       if (seen.has(videoId)) continue
+      const durationSec = parseDuration(lengthText)
+      const title = rawTitle.replace(/\\u0026/g, '&').replace(/\\"/g, '"')
+      if (/#shorts\b/i.test(title) || (durationSec > 0 && durationSec < 60)) continue
       seen.add(videoId)
-      // Extract channel name from the surrounding HTML context
       const contextStart = Math.max(0, m.index - 200)
       const contextEnd = Math.min(html.length, m.index + fullMatch.length + 800)
       const context = html.slice(contextStart, contextEnd)
       const channel = extractChannelFromSnippet(context)
       candidates.push({
         videoId,
-        title: rawTitle.replace(/\\u0026/g, '&').replace(/\\"/g, '"'),
-        durationSec: parseDuration(lengthText),
+        title,
+        durationSec,
         views: viewsText ? parseInt(viewsText.replace(/[^0-9]/g, ''), 10) || 0 : 0,
         channel,
       })
     }
 
     if (candidates.length === 0) {
-      // Fallback simpler regex
       const simpleRe = /"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"]+)"/g
       let sm: RegExpExecArray | null
       while ((sm = simpleRe.exec(html)) && candidates.length < maxResults) {
@@ -224,10 +356,9 @@ function isKnownClash(category: string, goalTitle: string, videoTitle: string): 
   const combined = `${category} ${goalTitle}`.toLowerCase()
   const vt = videoTitle.toLowerCase()
 
-  const isTechOrCS = /cloud|programming|coding|software|web|data|devops|aws|azure|database|python|javascript|java|react/i.test(combined)
+  const isTechOrCS = /cloud|programming|coding|software|web|data|devops|aws|azure|database|python|javascript|typescript|java|react|rust|golang|c\+\+/i.test(combined)
   if (isTechOrCS) {
-    // Clashes with UPSC / Geography / Atmosphere / Rainfall / Biology
-    if (/\b(upsc|ias|geography|ncert|rainfall|rainfalls|monsoon|cumulus|stratus|types of rain|atmosphere|civil services|gk in hindi)\b/i.test(vt)) {
+    if (/\b(upsc|ias|geography|ncert|rainfall|rainfalls|monsoon|cumulus|stratus|types of rain|atmosphere|civil services|gk in hindi|reaction video|try not to laugh|minecraft|gameplay|walkthrough|let's play)\b/i.test(vt)) {
       return true
     }
   }
@@ -236,53 +367,58 @@ function isKnownClash(category: string, goalTitle: string, videoTitle: string): 
 
 /**
  * Intelligent YouTube tutorial finder with:
- * 1. Contextual multi-query generation (including technical and localized queries)
- * 2. Multi-candidate harvesting
- * 3. AI verification, comparison & disambiguation (rejecting off-topic / geography / clickbait videos)
- * 4. Resilient heuristic fallback with domain penalty filtering
+ * 1. Cleaned, roadmap-anchored multi-query generation
+ * 2. Multi-candidate harvesting with description snippets
+ * 3. AI verification & strict language/topic matching
+ * 4. Heuristic fallback with strict keyword relevance threshold (never returning off-topic videos)
  */
 export async function searchYouTube(
   topic: string,
   context: SearchVideoContext = {}
 ): Promise<VideoResult | null> {
-  const { goalTitle = '', category = '', description = '', language = 'en' } = context
+  const { goalTitle = '', phase = '', category = '', description = '', language = 'en', strictLanguage } = context
   const lang = getLanguage(language)
+  const cleanTopic = cleanTopicForSearch(topic) || topic.trim()
+  const isRegional = Boolean(language && language !== 'en')
+  const enforceStrictLang = strictLanguage ?? isRegional
+  const conciseSubject = extractConciseSubject(goalTitle, category)
+  const needsSubjectAnchor = Boolean(
+    conciseSubject && !cleanTopic.toLowerCase().includes(conciseSubject.toLowerCase())
+  )
 
-  // 1. Build targeted search queries — ALWAYS anchor with goal title for disambiguation
+  // 1. Build targeted search queries centered on the exact curriculum lesson title
   const queries: string[] = []
-  const isRegional = language && language !== 'en'
-  const goalAnchor = (goalTitle && goalTitle.trim()) ? goalTitle.trim() : ''
-
   if (isRegional) {
-    // Highly targeted regional language queries — always include goal title for domain anchoring
-    if (goalAnchor) {
-      queries.push(`${goalAnchor} ${topic} ${lang.name} tutorial`)
+    queries.push(`"${cleanTopic}" in ${lang.name} tutorial`)
+    if (needsSubjectAnchor) {
+      queries.push(`${conciseSubject} ${cleanTopic} ${lang.name} tutorial`)
     }
-    queries.push(`${topic} in ${lang.name} tutorial`)
-    queries.push(`${topic} ${lang.name} full course`)
+    queries.push(`${cleanTopic} ${lang.name} explained`)
     if (lang.nativeName && lang.nativeName !== lang.name) {
-      queries.push(`${goalAnchor ? goalAnchor + ' ' : ''}${topic} ${lang.nativeName}`)
+      queries.push(`${cleanTopic} ${lang.nativeName} tutorial`)
     }
   } else {
-    // Highly authoritative English / Global queries — goal title ALWAYS prepended for disambiguation
-    if (goalAnchor && !topic.toLowerCase().includes(goalAnchor.toLowerCase())) {
-      queries.push(`${goalAnchor} ${topic} tutorial`)
-      queries.push(`${goalAnchor} ${topic} ${category || ''} explained`.trim())
+    if (needsSubjectAnchor) {
+      queries.push(`"${cleanTopic}" ${conciseSubject} tutorial`)
+      queries.push(`${conciseSubject} ${cleanTopic} explained`)
+    } else {
+      queries.push(`"${cleanTopic}" tutorial`)
     }
-    queries.push(`${topic} ${category || ''} full tutorial`.trim())
-    queries.push(`${topic} complete course masterclass`)
+    queries.push(`${cleanTopic} explained tutorial`)
+    queries.push(`${cleanTopic} ${category || ''} tutorial`.trim())
   }
 
-  logger.info('SCRAPE_YT', 'Searching YouTube with contextual queries', { queries, language, context })
+  const uniqueQueries = Array.from(new Set(queries.map(q => q.replace(/\s+/g, ' ').trim()))).slice(0, 4)
+  logger.info('SCRAPE_YT', 'Searching YouTube with contextual queries', { queries: uniqueQueries, language, enforceStrictLang })
 
-  // 2. Fetch candidates from queries in parallel
-  const candidateLists = await Promise.all(queries.map(q => fetchYouTubeCandidates(q, 8)))
+  // 2. Fetch candidates from queries in parallel and pre-rank by exact topic match + quality
+  const candidateLists = await Promise.all(uniqueQueries.map(q => fetchYouTubeCandidates(q, 10)))
   const seenIds = new Set<string>()
   const rawCandidates: RawCandidate[] = []
 
   for (const list of candidateLists) {
     for (const c of list) {
-      if (!seenIds.has(c.videoId)) {
+      if (!seenIds.has(c.videoId) && !isKnownClash(category, goalTitle, c.title)) {
         seenIds.add(c.videoId)
         rawCandidates.push(c)
       }
@@ -290,50 +426,87 @@ export async function searchYouTube(
   }
 
   if (rawCandidates.length === 0) {
-    logger.warn('SCRAPE_YT', 'No YouTube candidates found for queries', { queries })
+    logger.warn('SCRAPE_YT', 'No YouTube candidates found for queries', { queries: uniqueQueries })
     return null
   }
 
+  // Sort candidates so the best exact-title matches across ALL queries reach the AI judge
+  const rankedCandidates = [...rawCandidates].sort(
+    (a, b) => scoreCandidateForRanking(b, cleanTopic, conciseSubject) - scoreCandidateForRanking(a, cleanTopic, conciseSubject)
+  )
+
   // 3. AI Verification & Comparison (Groq / LLM Judge)
   try {
-    const candidateInfos: VideoCandidateInfo[] = rawCandidates.slice(0, 12).map((c, idx) => ({
+    const topForJudge = rankedCandidates.slice(0, 15)
+    const candidateInfos: VideoCandidateInfo[] = topForJudge.map((c, idx) => ({
       id: idx + 1,
       videoId: c.videoId,
       title: c.title,
       durationSec: c.durationSec,
       views: c.views,
       channel: c.channel,
+      snippet: c.snippet,
     }))
 
     const decision = await verifyAndSelectBestVideo(
-      goalTitle || topic,
+      conciseSubject || goalTitle || cleanTopic,
       category,
-      topic,
+      cleanTopic,
       description,
       candidateInfos,
-      language
+      language,
+      { phase, strictLanguage: enforceStrictLang }
     )
 
-    if (decision && decision.selectedIndex >= 0 && decision.selectedIndex < rawCandidates.length) {
-      const selected = rawCandidates[decision.selectedIndex]
+    if (decision && decision.selectedIndex >= 0 && decision.selectedIndex < topForJudge.length) {
+      const selected = topForJudge[decision.selectedIndex]
       logger.info('SCRAPE_YT', 'AI Verifier selected video', {
         title: selected.title,
         videoId: selected.videoId,
         reason: decision.reason,
+        language,
       })
 
       return await formatVideoResult(selected)
     } else if (decision && decision.selectedIndex === -1) {
-      logger.warn('SCRAPE_YT', 'AI Verifier rejected all candidates as off-topic', {
+      logger.warn('SCRAPE_YT', 'AI Verifier rejected all candidates', {
         reason: decision.reason,
-        candidatesCount: rawCandidates.length,
+        candidatesCount: rankedCandidates.length,
+        language,
+        enforceStrictLang,
       })
-      // If AI rejected all due to bad queries, try one strictly English domain-anchored query
-      const strictEnglishQuery = `${goalTitle || category || 'tutorial'} ${topic} full tutorial`.trim()
-      const strictCandidates = await fetchYouTubeCandidates(strictEnglishQuery, 6)
-      const validStrict = strictCandidates.filter(c => !isKnownClash(category, goalTitle, c.title))
-      if (validStrict.length > 0) {
-        return await formatVideoResult(validStrict[0])
+      // If strict regional language search found no true match in that language, do NOT return a fake or English video
+      if (enforceStrictLang) {
+        return null
+      }
+      // For English/global search, try one broader verified query using core keywords before giving up
+      const coreKeywords = extractKeywords(`${conciseSubject} ${cleanTopic}`).slice(0, 5).join(' ')
+      if (coreKeywords) {
+        const retryCandidates = (await fetchYouTubeCandidates(`${coreKeywords} tutorial`, 8))
+          .filter(c => !seenIds.has(c.videoId) && !isKnownClash(category, goalTitle, c.title))
+          .sort((a, b) => scoreCandidateForRanking(b, cleanTopic, conciseSubject) - scoreCandidateForRanking(a, cleanTopic, conciseSubject))
+        if (retryCandidates.length > 0) {
+          const retryDecision = await verifyAndSelectBestVideo(
+            conciseSubject || goalTitle || cleanTopic,
+            category,
+            cleanTopic,
+            description,
+            retryCandidates.map((c, idx) => ({
+              id: idx + 1,
+              videoId: c.videoId,
+              title: c.title,
+              durationSec: c.durationSec,
+              views: c.views,
+              channel: c.channel,
+              snippet: c.snippet,
+            })),
+            language,
+            { phase, strictLanguage: false }
+          )
+          if (retryDecision && retryDecision.selectedIndex >= 0 && retryDecision.selectedIndex < retryCandidates.length) {
+            return await formatVideoResult(retryCandidates[retryDecision.selectedIndex])
+          }
+        }
       }
       return null
     }
@@ -341,31 +514,26 @@ export async function searchYouTube(
     logger.warn('SCRAPE_YT', 'AI Video verification fell back to heuristic scoring', { err: String(err) })
   }
 
-  // 4. Heuristic Fallback with Unicode Keywords and Clash Penalties
-  const targetKeywords = extractKeywords(`${goalTitle} ${topic} ${category}`)
-  const scored = rawCandidates
-    .map((c, i) => {
-      const titleWords = new Set(extractKeywords(c.title))
-      const overlap = targetKeywords.filter(w => titleWords.has(w)).length
-      const relevance = targetKeywords.length ? overlap / targetKeywords.length : 0
+  // 4. Heuristic Fallback (only when AI verifier itself failed/timed out, never when AI rejected all)
+  const topicKeywords = extractKeywords(cleanTopic)
+  const scored = rankedCandidates
+    .map(c => {
+      const titleWords = new Set(extractKeywords(`${c.title} ${c.snippet || ''}`))
+      const topicOverlap = topicKeywords.filter(w => titleWords.has(w)).length
+      const topicRelevance = topicKeywords.length ? topicOverlap / topicKeywords.length : 0
 
-      // Penalize domain collisions (e.g. UPSC geography clouds vs Cloud computing)
-      const isClash = isKnownClash(category, goalTitle, c.title)
-      const clashPenalty = isClash ? -10.0 : 0.0
+      const langHintOk = !enforceStrictLang || new RegExp(`\\b${lang.name}\\b|${lang.nativeName}`, 'i').test(`${c.title} ${c.channel || ''} ${c.snippet || ''}`)
+      if (!langHintOk || topicRelevance < 0.35) {
+        return { c, score: -10 }
+      }
 
-      const dur = c.durationSec
-      // Strong anti-Shorts penalty: videos < 90s are almost certainly not tutorials
-      const durationScore = dur === 0 ? 0.3 : dur < 90 ? -5.0 : dur < 120 ? -1.0 : dur <= 2400 ? 0.4 : 0.15
-      const viewScore = Math.min(0.3, Math.log10(c.views + 1) / 25)
-      const positionScore = (12 - i) / 120
-
-      return { c, score: relevance * 2.0 + durationScore + viewScore + positionScore + clashPenalty }
+      return { c, score: scoreCandidateForRanking(c, cleanTopic, conciseSubject) }
     })
     .sort((a, b) => b.score - a.score)
 
   const topScored = scored[0]
-  if (!topScored || topScored.score < 0) {
-    logger.warn('SCRAPE_YT', 'All candidates failed minimum heuristic threshold', { topic })
+  if (!topScored || topScored.score < 2.0) {
+    logger.warn('SCRAPE_YT', 'All candidates failed minimum heuristic threshold', { topic, language })
     return null
   }
 
@@ -419,41 +587,38 @@ export async function searchDualYouTube(
   topic: string,
   context: SearchVideoContext = {}
 ): Promise<DualVideoResult | null> {
-  const { goalTitle = '', category = '', description = '', language = 'en' } = context
+  const { goalTitle = '', phase = '', category = '', description = '', language = 'en' } = context
+  const isRegional = Boolean(language && language !== 'en')
 
-  // 1. Fetch Global / English Video
+  // 1. Fetch best authoritative English/global video for the exact topic + roadmap
   const globalPromise = searchYouTube(topic, {
     goalTitle,
+    phase,
     category,
     description,
     language: 'en',
+    strictLanguage: false,
   })
 
-  // 2. Fetch Language-Specific Video
-  const localizedPromise = (async () => {
-    if (language && language !== 'en') {
-      return searchYouTube(topic, {
+  // 2. Only search for a localized video if the learner wants a non-English language.
+  //    Strict language verification ensures we never return a mismatched or English video disguised as localized;
+  //    if none exists in that language, localizedVid is null and we fall back to the best global video.
+  const localizedPromise = isRegional
+    ? searchYouTube(topic, {
         goalTitle,
+        phase,
         category,
         description,
         language,
+        strictLanguage: true,
       })
-    }
-    // If language is English, find an alternate deep-dive/hands-on project video
-    return searchYouTube(`${topic} practical project build`, {
-      goalTitle,
-      category,
-      description,
-      language: 'en',
-    })
-  })()
+    : Promise.resolve(null)
 
   const [globalVid, localizedVid] = await Promise.all([globalPromise, localizedPromise])
 
   if (!globalVid && !localizedVid) return null
 
-  // Pick default active video: if learner has specific regional language and localized exists, prioritize it
-  const isRegional = language && language !== 'en'
+  // If a localized video wasn't found in that specific language, automatically serve the best video (globalVid)
   const primary = (isRegional && localizedVid) ? localizedVid : (globalVid || localizedVid!)
   const activeType: 'global' | 'localized' = (isRegional && localizedVid) ? 'localized' : 'global'
 
@@ -483,8 +648,8 @@ export async function gatherSources(
   topic: string,
   options: GatherSourcesOptions = {}
 ): Promise<ScrapedSources> {
-  const { goalTitle = '', category = '', description = '', language = 'en' } = options
-  const base = topic.trim()
+  const { goalTitle = '', phase = '', category = '', description = '', language = 'en' } = options
+  const base = cleanTopicForSearch(topic) || topic.trim()
 
   // Clean Web search query with disambiguator
   const webQuery = goalTitle && !base.toLowerCase().includes(goalTitle.toLowerCase())
@@ -493,7 +658,7 @@ export async function gatherSources(
 
   const [docs, video] = await Promise.all([
     searchWeb(`${webQuery.trim()}`, 5),
-    searchDualYouTube(base, { goalTitle, category, description, language }),
+    searchDualYouTube(topic.trim(), { goalTitle, phase, category, description, language }),
   ])
 
   // Read the top 2 docs in parallel to build grounding snippets.
