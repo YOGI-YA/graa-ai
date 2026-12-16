@@ -1289,6 +1289,7 @@ export interface VideoCandidateInfo {
   durationSec?: number
   views?: number
   channel?: string
+  snippet?: string
 }
 
 export async function verifyAndSelectBestVideo(
@@ -1297,46 +1298,57 @@ export async function verifyAndSelectBestVideo(
   topic: string,
   description: string,
   candidates: VideoCandidateInfo[],
-  language?: string
+  language?: string,
+  options: { phase?: string; strictLanguage?: boolean } = {}
 ): Promise<{ selectedIndex: number; reason: string } | null> {
   if (!candidates || candidates.length === 0) return null
 
   const langObj = getLanguage(language)
+  const isRegional = langObj.code !== 'en'
+  const strictLang = Boolean(options.strictLanguage && isRegional)
+
   const candidateListStr = candidates.map(c => {
-    const dur = c.durationSec && c.durationSec > 0 ? `${Math.floor(c.durationSec / 60)}m` : 'unknown duration'
+    const dur = c.durationSec && c.durationSec > 0 ? `${Math.floor(c.durationSec / 60)}m${c.durationSec % 60}s` : 'unknown duration'
     const v = c.views && c.views > 0 ? `${c.views.toLocaleString()} views` : 'views unlisted'
-    return `[ID: ${c.id}] Title: "${c.title}" | Channel: "${c.channel || 'Unknown'}" | Duration: ${dur} | Views: ${v}`
+    const snip = c.snippet ? ` | Summary: "${c.snippet.slice(0, 180)}"` : ''
+    return `[ID: ${c.id}] Title: "${c.title}" | Channel: "${c.channel || 'Unknown'}" | Duration: ${dur} | Views: ${v}${snip}`
   }).join('\n')
 
+  const languageRule = strictLang
+    ? `3. STRICT LANGUAGE REQUIREMENT (${langObj.name}):
+   - You MUST ONLY select a video that is actually spoken/taught in ${langObj.name} (${langObj.nativeName}) — look for "${langObj.name}", native ${langObj.script} script, or bilingual "${langObj.name}" indicators in the title, channel, or summary.
+   - DO NOT select a pure English video when searching for ${langObj.name}. If NONE of the candidates are genuinely in ${langObj.name} AND relevant to the exact topic, return selectedCandidateId: -1.`
+    : `3. LANGUAGE & CLARITY:
+   - Prefer clear, well-structured tutorials in ${langObj.name}.`
+
   const prompt = `You are an expert AI educational content verifier and curator.
-Your task is to review, compare, and select the single BEST YouTube video for a student's daily lesson.
+Your task is to review, compare, and select the single BEST YouTube video that accurately teaches a student's exact roadmap lesson.
 
 Student Learning Context:
-- Main Subject/Goal: "${goalTitle}"
-- Category: "${category || 'General'}"
-- Today's Lesson Topic: "${topic}"
-- Lesson Scope / Focus: "${description}"
-- Learner's Language: "${langObj.name}" (${langObj.nativeName})
+- Main Subject/Roadmap Goal: "${goalTitle}"
+- Category: "${category || 'General'}"${options.phase ? `\n- Roadmap Phase/Module: "${options.phase}"` : ''}
+- Today's Exact Lesson Title: "${topic}"
+- Lesson Scope / Focus: "${description || topic}"
+- Target Video Language: "${langObj.name}" (${langObj.nativeName})
 
 Found Candidate Videos from YouTube:
 ${candidateListStr}
 
-CRITICAL RULES FOR COMPARISON & DISAMBIGUATION:
-1. STRICT DOMAIN & RELEVANCE VERIFICATION:
-   - Ensure the video belongs to the exact subject domain of "${goalTitle}" (${category}).
-   - DISAMBIGUATION EXAMPLE: If the goal is "Cloud Computing", you MUST REJECT videos about meteorological weather clouds, rainfall, UPSC/IAS geography lectures, or climate science. Only accept Cloud Computing / AWS / Azure / GCP / Server architecture tutorials.
-   - If the goal is "Python Programming", you MUST REJECT videos about biological snakes or reptiles.
-   - If the candidate is off-topic, spam, clickbait, or a different subject entirely, DO NOT SELECT IT.
-2. PEDAGOGICAL QUALITY:
-   - Prefer comprehensive, clear tutorials with genuine educational value over 30-second shorts or unrelated exam coaching.
-3. LANGUAGE PREFERENCE:
-   - If learner's language is "${langObj.name}" (and not English), prioritize high-quality tutorials in "${langObj.name}" or bilingual tech channels. If none exist in the candidates, choose the best English tutorial.
-4. If ALL candidates are irrelevant, off-topic, or low quality, return selectedCandidateId: -1.
+CRITICAL RULES FOR VERIFICATION & DISAMBIGUATION:
+1. EXACT CURRICULUM TITLE & TOPIC MATCH:
+   - The video's title and content MUST specifically and directly teach "${topic}" within the domain of "${goalTitle}" (${category}).
+   - Reject domain collisions: e.g., "Cloud Computing" != weather clouds/UPSC geography; "Python" != snakes; "React" != reaction videos; "Rust" != Rust gameplay; "Java" != Minecraft/coffee; "Go" != travel/board game.
+   - Reject generic multi-hour "Full Course / One Shot" compilations or unrelated chapters when a focused tutorial specifically matching "${topic}" is available (unless "${topic}" itself is an overview/introduction).
+   - Do NOT pick an unrelated topic, motivational reel, news clip, or generic promo just because it shares one keyword.
+2. BEST TUTORIAL QUALITY:
+   - Among candidates that accurately match "${topic}", select the single BEST video: clear pedagogy, focused length (typically 4–45 minutes), strong engagement/views, and credible educational channel — never Shorts (< 90s) or clickbait.
+${languageRule}
+4. STRICT REJECTION: If ALL candidates are off-topic, misleading, wrong-domain${strictLang ? `, or not in ${langObj.name}` : ''}, return selectedCandidateId: -1.
 
 Respond ONLY with a valid JSON object in this exact format:
 {
-  "selectedCandidateId": <integer: 1-based ID from the candidate list, or -1 if all are off-topic>,
-  "reason": "1 sentence explanation of why this video was chosen and verified"
+  "selectedCandidateId": <integer: 1-based ID from the candidate list, or -1 if none qualify>,
+  "reason": "1 sentence explanation of why this video accurately matches the lesson and language"
 }`
 
   try {
@@ -1349,13 +1361,13 @@ Respond ONLY with a valid JSON object in this exact format:
       if (parsed.selectedCandidateId >= 1 && parsed.selectedCandidateId <= candidates.length) {
         return {
           selectedIndex: parsed.selectedCandidateId - 1,
-          reason: parsed.reason || 'Verified as relevant tutorial',
+          reason: parsed.reason || 'Verified as accurate lesson tutorial',
         }
       }
       if (parsed.selectedCandidateId === -1) {
         return {
           selectedIndex: -1,
-          reason: parsed.reason || 'All candidates were off-topic or irrelevant',
+          reason: parsed.reason || 'No candidates matched the lesson topic and language requirements',
         }
       }
     }
