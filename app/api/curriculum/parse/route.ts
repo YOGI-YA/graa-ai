@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
 import { parseCurriculumBuffer } from '@/lib/curriculumParser'
 import { generateRoadmapFromCurriculum } from '@/lib/groq'
+import { getLanguage, isLanguageAllowed } from '@/lib/languages'
+import { consumeApprovedRoadmapRequest, getUserRoadmapAccess } from '@/lib/roadmapAccess'
 import { logger } from '@/lib/logger'
 
 export const runtime = 'nodejs'
@@ -104,15 +106,34 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    // Fetch user learning style if set
+    const access = await getUserRoadmapAccess(session.user.id)
+    if (!access.canCreate) {
+      return NextResponse.json(
+        {
+          error: 'Please finish your current roadmap before starting another, or send a request to the admin.',
+          code: 'ROADMAP_LOCKED',
+          unfinishedGoals: access.unfinishedGoals,
+          pendingRequest: access.pendingRequest,
+        },
+        { status: 403 }
+      )
+    }
+
+    // Fetch user learning style & language lock if set
     const user = await prisma.user.findUnique({
       where: { id: session.user.id },
-      select: { learningStyle: true, language: true },
+      select: { learningStyle: true, language: true, primaryLanguage: true },
     })
+
+    const requestedLang = getLanguage(language || user?.language || 'en').code
+    const effectiveLanguage =
+      user?.primaryLanguage && !isLanguageAllowed(requestedLang, user.primaryLanguage)
+        ? getLanguage(user.primaryLanguage).code
+        : requestedLang
 
     logger.info('CURRICULUM_GEN', 'Generating roadmap from curriculum text', {
       charCount: extractedText.length,
-      language: language || user?.language,
+      language: effectiveLanguage,
       skillLevel,
       durationDays,
     })
@@ -123,7 +144,7 @@ export async function POST(req: NextRequest) {
       {
         durationDays: durationDays || null,
         skillLevel: skillLevel || null,
-        language: language || user?.language || 'en',
+        language: effectiveLanguage,
       }
     )
 
@@ -188,7 +209,7 @@ export async function POST(req: NextRequest) {
       category: (roadmap.category || 'General').slice(0, 100),
       durationDays: effectiveDuration,
       skillLevel: roadmap.skillLevel || 'beginner',
-      language: language || 'en',
+      language: effectiveLanguage,
       milestones: cleanMilestones,
       resources: cleanResources,
       days: cleanDays,
@@ -204,7 +225,7 @@ export async function POST(req: NextRequest) {
         category: (roadmap.category || 'General').slice(0, 100),
         durationDays: effectiveDuration,
         skillLevel: roadmap.skillLevel || 'beginner',
-        language: language || 'en',
+        language: effectiveLanguage,
         planJson: JSON.parse(JSON.stringify(planJson)),
         userId: session.user.id,
         milestones: {
@@ -219,6 +240,10 @@ export async function POST(req: NextRequest) {
       },
       select: goalSelect,
     })
+
+    if (access.hasUnfinishedGoal && access.approvedRequest) {
+      await consumeApprovedRoadmapRequest(session.user.id, goal.id)
+    }
 
     logger.info('CURRICULUM_UPLOAD', 'Goal atomically created from curriculum', {
       goalId: goal.id,

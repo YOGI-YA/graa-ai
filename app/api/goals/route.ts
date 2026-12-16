@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
 import { analyzeGoalAndGenerateMilestones, clampDuration, type MilestoneItem, type ResourceItem, type DailyTaskItem } from '@/lib/groq'
+import { getLanguage, isLanguageAllowed } from '@/lib/languages'
+import { consumeApprovedRoadmapRequest, getUserRoadmapAccess } from '@/lib/roadmapAccess'
 import { logger } from '@/lib/logger'
 
 function parseDate(value: unknown): Date | null {
@@ -64,11 +66,32 @@ export async function POST(req: NextRequest) {
     const session = await getServerSession(authOptions)
     if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
+    const access = await getUserRoadmapAccess(session.user.id)
+    if (!access.canCreate) {
+      return NextResponse.json(
+        {
+          error: 'Please finish your current roadmap before starting another, or send a request to the admin.',
+          code: 'ROADMAP_LOCKED',
+          unfinishedGoals: access.unfinishedGoals,
+          pendingRequest: access.pendingRequest,
+        },
+        { status: 403 }
+      )
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { primaryLanguage: true, language: true },
+    })
+
     const body = await req.json()
     const title = typeof body.title === 'string' ? body.title.trim() : ''
     const description = typeof body.description === 'string' ? body.description.trim() : ''
     const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Other'
-    const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : (session.user.language || 'en')
+    const rawLang = typeof body.language === 'string' && body.language.trim() ? getLanguage(body.language.trim()).code : (dbUser?.language || session.user.language || 'en')
+    const language = dbUser?.primaryLanguage && !isLanguageAllowed(rawLang, dbUser.primaryLanguage)
+      ? getLanguage(dbUser.primaryLanguage).code
+      : rawLang
 
     if (!title) return NextResponse.json({ error: 'Title is required' }, { status: 400 })
 
@@ -170,6 +193,10 @@ export async function POST(req: NextRequest) {
       },
       select: goalSelect,
     })
+
+    if (access.hasUnfinishedGoal && access.approvedRequest) {
+      await consumeApprovedRoadmapRequest(session.user.id, goal.id)
+    }
 
     logger.info('GOALS', 'New goal created successfully', { goalId: goal.id, title: goal.title })
     return NextResponse.json({ goal, advice })

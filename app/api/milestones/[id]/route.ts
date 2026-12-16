@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
 import { getAdaptiveFeedback } from '@/lib/groq'
+import { syncGoalCompletionStatus } from '@/lib/roadmapAccess'
 import { logger } from '@/lib/logger'
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -15,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const existing = await prisma.milestone.findFirst({
       where: { id, goal: { userId: session.user.id } },
-      select: { id: true },
+      select: { id: true, goalId: true },
     })
 
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
@@ -44,6 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         },
       },
     })
+    await syncGoalCompletionStatus(existing.goalId)
     let feedback = null
     if (status === 'COMPLETED') {
       const completed = milestone.goal.milestones.filter((m: { status: string }) => m.status === 'COMPLETED').length

@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client'
 import { authOptions } from '@/lib/auth'
 import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
 import { generatePracticeTask, evaluateSubmission, type PracticeTask } from '@/lib/groq'
+import { setTaskCompletionTimestamp, syncGoalCompletionStatus } from '@/lib/roadmapAccess'
 import { logger } from '@/lib/logger'
 
 export const runtime = 'nodejs'
@@ -109,7 +110,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     )
 
     if (result.passed) {
-      await prisma.task.updateMany({ where: { goalId: id, day }, data: { completed: true } })
+      await prisma.task.updateMany({
+        where: { goalId: id, day },
+        data: { completed: true },
+      })
+      await setTaskCompletionTimestamp(id, day, true)
+      await syncGoalCompletionStatus(id)
     }
 
     logger.info('PRACTICE', 'Practice submission evaluated', { goalId: id, day, passed: result.passed })
