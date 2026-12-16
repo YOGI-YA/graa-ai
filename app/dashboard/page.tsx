@@ -3,10 +3,11 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Plus, Loader2, Flame, ArrowRight, PlayCircle, BookOpen, UploadCloud, BarChart3, TrendingUp } from 'lucide-react'
+import { Plus, Loader2, Flame, ArrowRight, PlayCircle, BookOpen, UploadCloud, BarChart3, TrendingUp, Lock, CheckCircle2 } from 'lucide-react'
 import GoalCard from '@/components/GoalCard'
 import NewGoalModal from '@/components/NewGoalModal'
 import CurriculumUploadModal from '@/components/CurriculumUploadModal'
+import RoadmapLockModal, { type RoadmapAccessState } from '@/components/RoadmapLockModal'
 import EmptyRoadmapBuilder from '@/components/EmptyRoadmapBuilder'
 import AppNav from '@/components/AppNav'
 import type { Goal, Milestone } from '@/types/goal'
@@ -27,6 +28,18 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [showNewGoal, setShowNewGoal] = useState(false)
   const [showCurriculumModal, setShowCurriculumModal] = useState(false)
+  const [showLockModal, setShowLockModal] = useState(false)
+  const [roadmapAccess, setRoadmapAccess] = useState<RoadmapAccessState | null>(null)
+
+  const refreshRoadmapAccess = useCallback(async () => {
+    try {
+      const res = await fetch('/api/roadmap-requests')
+      if (res.ok) {
+        const data = await res.json()
+        setRoadmapAccess(data)
+      }
+    } catch {}
+  }, [])
 
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/login')
@@ -35,8 +48,14 @@ export default function Dashboard() {
   useEffect(() => {
     if (status !== 'authenticated') return
     const controller = new AbortController()
-    fetch('/api/goals', { signal: controller.signal })
-      .then(async res => { if (res.ok) setGoals(await res.json()) })
+    Promise.all([
+      fetch('/api/goals', { signal: controller.signal }).then(async res => {
+        if (res.ok) setGoals(await res.json())
+      }),
+      fetch('/api/roadmap-requests', { signal: controller.signal }).then(async res => {
+        if (res.ok) setRoadmapAccess(await res.json())
+      }),
+    ])
       .catch(error => {
         if (!(error instanceof DOMException && error.name === 'AbortError')) console.error('Failed to fetch goals', error)
       })
@@ -75,17 +94,36 @@ export default function Dashboard() {
     return { goal, next, done, total: tasks.length, pct: Math.round((done / tasks.length) * 100) }
   }, [goals])
 
-  const openNewGoal = useCallback(() => setShowNewGoal(true), [])
+  const isCreationLocked = Boolean(roadmapAccess && !roadmapAccess.canCreate)
+
+  const openNewGoal = useCallback(() => {
+    if (isCreationLocked) setShowLockModal(true)
+    else setShowNewGoal(true)
+  }, [isCreationLocked])
+
+  const openCurriculumUpload = useCallback(() => {
+    if (isCreationLocked) setShowLockModal(true)
+    else setShowCurriculumModal(true)
+  }, [isCreationLocked])
+
   const closeNewGoal = useCallback(() => setShowNewGoal(false), [])
 
-  const handleGoalCreated = useCallback((goal: Goal) => { setShowNewGoal(false); setGoals(prev => [goal, ...prev]) }, [])
+  const handleGoalCreated = useCallback((goal: Goal) => {
+    setShowNewGoal(false)
+    setGoals(prev => [goal, ...prev])
+    refreshRoadmapAccess()
+  }, [refreshRoadmapAccess])
   // Curriculum uploads navigate directly to the generated roadmap
   const handleCurriculumGoalCreated = useCallback((goal: Goal) => {
     setShowCurriculumModal(false)
     setGoals(prev => [goal, ...prev])
+    refreshRoadmapAccess()
     router.push(`/goals/${goal.id}`)
-  }, [router])
-  const handleGoalDeleted = useCallback((goalId: string) => { setGoals(prev => prev.filter(g => g.id !== goalId)) }, [])
+  }, [refreshRoadmapAccess, router])
+  const handleGoalDeleted = useCallback((goalId: string) => {
+    setGoals(prev => prev.filter(g => g.id !== goalId))
+    refreshRoadmapAccess()
+  }, [refreshRoadmapAccess])
   const handleMilestoneUpdated = useCallback((goalId: string, milestone: Milestone) => {
     setGoals(prev => prev.map(goal => goal.id !== goalId ? goal : {
       ...goal,
@@ -188,7 +226,12 @@ export default function Dashboard() {
               <h2 className="display text-xl sm:text-2xl">{t('goals.title')}</h2>
               <p className="text-white/40 text-sm mt-1">{goals.length} {goals.length === 1 ? 'goal' : 'goals'} · {stats.completedGoals} completed</p>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {roadmapAccess?.hasUnfinishedGoal && roadmapAccess.approvedRequest && (
+                <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs flex items-center gap-1.5">
+                  <CheckCircle2 size={14} /> Extra roadmap approved
+                </span>
+              )}
               <Link
                 href="/dashboard/performance"
                 className="px-4 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 text-xs sm:text-sm font-medium flex items-center gap-2 transition-all shadow-md"
@@ -196,13 +239,13 @@ export default function Dashboard() {
                 <TrendingUp size={16} /> Performance
               </Link>
               <button
-                onClick={() => setShowCurriculumModal(true)}
+                onClick={openCurriculumUpload}
                 className="px-4 py-2 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/30 text-xs sm:text-sm font-medium flex items-center gap-2 transition-all shadow-md"
               >
-                <UploadCloud size={16} /> Upload Curriculum
+                {isCreationLocked ? <Lock size={15} /> : <UploadCloud size={16} />} Upload Curriculum
               </button>
               <button onClick={openNewGoal} className="btn-primary px-4 py-2 text-xs sm:text-sm flex items-center gap-2">
-                <Plus size={16} /> {t('goals.newGoal')}
+                {isCreationLocked ? <Lock size={15} /> : <Plus size={16} />} {isCreationLocked ? 'Request New Roadmap' : t('goals.newGoal')}
               </button>
             </div>
           </div>
@@ -220,6 +263,13 @@ export default function Dashboard() {
         <CurriculumUploadModal
           onClose={() => setShowCurriculumModal(false)}
           onCreated={handleCurriculumGoalCreated}
+        />
+      )}
+      {showLockModal && roadmapAccess && (
+        <RoadmapLockModal
+          access={roadmapAccess}
+          onClose={() => setShowLockModal(false)}
+          onSubmitted={refreshRoadmapAccess}
         />
       )}
     </div>

@@ -1,10 +1,12 @@
 'use client'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Loader2, Target, Plus, ArrowRight, CalendarDays } from 'lucide-react'
+import { Loader2, Target, Plus, ArrowRight, CalendarDays, Lock } from 'lucide-react'
 import AppNav from '@/components/AppNav'
+import NewGoalModal from '@/components/NewGoalModal'
+import RoadmapLockModal, { type RoadmapAccessState } from '@/components/RoadmapLockModal'
 import type { Goal } from '@/types/goal'
 import { useTranslation } from '@/lib/LanguageContext'
 
@@ -32,6 +34,16 @@ export default function GoalsPage() {
   const router = useRouter()
   const [goals, setGoals] = useState<Goal[]>([])
   const [loading, setLoading] = useState(true)
+  const [roadmapAccess, setRoadmapAccess] = useState<RoadmapAccessState | null>(null)
+  const [showNewGoal, setShowNewGoal] = useState(false)
+  const [showLockModal, setShowLockModal] = useState(false)
+
+  const refreshAccess = useCallback(async () => {
+    try {
+      const res = await fetch('/api/roadmap-requests')
+      if (res.ok) setRoadmapAccess(await res.json())
+    } catch {}
+  }, [])
 
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/login')
@@ -39,27 +51,45 @@ export default function GoalsPage() {
 
   useEffect(() => {
     if (status !== 'authenticated') return
-    fetch('/api/goals')
-      .then(r => (r.ok ? r.json() : []))
-      .then(d => Array.isArray(d) && setGoals(d))
+    Promise.all([
+      fetch('/api/goals').then(r => (r.ok ? r.json() : [])),
+      fetch('/api/roadmap-requests').then(r => (r.ok ? r.json() : null)),
+    ])
+      .then(([goalsData, accessData]) => {
+        if (Array.isArray(goalsData)) setGoals(goalsData)
+        if (accessData) setRoadmapAccess(accessData)
+      })
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [status])
 
   const firstName = useMemo(() => session?.user?.name?.split(' ')[0] ?? '', [session?.user?.name])
+  const isLocked = Boolean(roadmapAccess && !roadmapAccess.canCreate)
+
+  const handleNewGoalClick = () => {
+    if (isLocked) setShowLockModal(true)
+    else setShowNewGoal(true)
+  }
+
+  const handleGoalCreated = (goal: Goal) => {
+    setShowNewGoal(false)
+    setGoals(prev => [goal, ...prev])
+    refreshAccess()
+  }
 
   return (
     <div className="min-h-screen text-white">
-      <AppNav firstName={firstName} />
+      <AppNav firstName={firstName} onNewGoal={goals.length > 0 ? handleNewGoalClick : undefined} />
       <main className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
         <div className="flex items-end justify-between gap-4 mb-8 fade-up">
           <div>
             <h1 className="display text-3xl sm:text-4xl">{t('goals.title') || 'Your goals'}</h1>
             <p className="text-white/50 text-sm mt-2">{t('goals.subtitle') || 'Pick a goal to open its roadmap and daily lessons.'}</p>
           </div>
-          <Link href="/dashboard" className="btn-primary px-4 py-2 text-sm flex items-center gap-2">
-            <Plus size={16} /> {t('goals.newGoal') || 'New goal'}
-          </Link>
+          <button onClick={handleNewGoalClick} className="btn-primary px-4 py-2 text-sm flex items-center gap-2">
+            {isLocked ? <Lock size={15} /> : <Plus size={16} />}
+            {isLocked ? 'Request New Roadmap' : (t('goals.newGoal') || 'New goal')}
+          </button>
         </div>
 
         {loading ? (
@@ -116,6 +146,15 @@ export default function GoalsPage() {
           </div>
         )}
       </main>
+
+      {showNewGoal && <NewGoalModal onClose={() => setShowNewGoal(false)} onCreated={handleGoalCreated} />}
+      {showLockModal && roadmapAccess && (
+        <RoadmapLockModal
+          access={roadmapAccess}
+          onClose={() => setShowLockModal(false)}
+          onSubmitted={refreshAccess}
+        />
+      )}
     </div>
   )
 }
