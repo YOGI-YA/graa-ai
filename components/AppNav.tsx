@@ -1,9 +1,9 @@
 'use client'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { signOut } from 'next-auth/react'
+import { useSession, signOut } from 'next-auth/react'
 import { useEffect, useRef, useState } from 'react'
-import { LayoutDashboard, Target, User, Plus, LogOut } from 'lucide-react'
+import { LayoutDashboard, Target, User, Plus, LogOut, ShieldCheck } from 'lucide-react'
 import Logo from '@/components/Logo'
 import { useTranslation } from '@/lib/LanguageContext'
 
@@ -14,14 +14,17 @@ interface AppNavProps {
 
 export default function AppNav({ firstName, onNewGoal }: AppNavProps) {
   const pathname = usePathname()
+  const { data: session } = useSession()
   const { t } = useTranslation()
   const initial = (firstName?.trim()?.[0] || '').toUpperCase()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const isAdmin = session?.user?.role === 'ADMIN'
 
   const NAV_ITEMS = [
     { href: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, match: (p: string) => p === '/dashboard' },
     { href: '/goals', label: t('nav.goals'), icon: Target, match: (p: string) => p === '/goals' || p.startsWith('/goals/') },
+    ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: ShieldCheck, match: (p: string) => p.startsWith('/admin') }] : []),
   ]
 
   useEffect(() => {
