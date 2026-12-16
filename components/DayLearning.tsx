@@ -9,7 +9,7 @@ import QuizPanel from '@/components/QuizPanel'
 import PracticeSandbox from '@/components/PracticeSandbox'
 import { notify } from '@/components/Toast'
 import { useTranslation } from '@/lib/LanguageContext'
-import { INDIAN_LANGUAGES, getLanguage } from '@/lib/languages'
+import { getLanguage } from '@/lib/languages'
 
 interface TaskInfo {
   day: number
@@ -67,20 +67,22 @@ export default function DayLearning({
   initialQuizPassed?: boolean
   lastAttempt?: { score: number; total: number; passed: boolean } | null
 }) {
-  const { t, language } = useTranslation()
+  const { t, language, primaryLanguage, allowedLanguages } = useTranslation()
+  const regionalLangCode =
+    (primaryLanguage && primaryLanguage !== 'en' ? primaryLanguage : null) ??
+    (language && language !== 'en' ? language : null)
   const [content, setContent] = useState<DayContent | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [completed, setCompleted] = useState(task?.completed ?? false)
   const [quizPassed, setQuizPassed] = useState(initialQuizPassed)
-  const [videoLanguage, setVideoLanguage] = useState<string>(
-    language && language !== 'en' ? language : 'hi'
-  )
+  const [videoLanguageOverride, setVideoLanguageOverride] = useState<string | null>(null)
+  const videoLanguage = videoLanguageOverride ?? regionalLangCode ?? 'en'
   const [fetchingLanguageVideo, setFetchingLanguageVideo] = useState(false)
   const [refreshingVideo, setRefreshingVideo] = useState(false)
   const videoFetchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [selectedVideoType, setSelectedVideoType] = useState<'global' | 'localized'>(
-    language && language !== 'en' ? 'localized' : 'global'
+    regionalLangCode ? 'localized' : 'global'
   )
   const practiceUnlocked = quizPassed || initialQuizPassed
 
@@ -141,8 +143,9 @@ export default function DayLearning({
     if (videoFetchDebounceRef.current) {
       clearTimeout(videoFetchDebounceRef.current)
     }
-    setVideoLanguage(targetLang)
-    setSelectedVideoType('localized')
+    setVideoLanguageOverride(targetLang)
+    const nextType: 'global' | 'localized' = targetLang === 'en' ? 'global' : 'localized'
+    setSelectedVideoType(nextType)
 
     videoFetchDebounceRef.current = setTimeout(async () => {
       setFetchingLanguageVideo(true)
@@ -150,16 +153,21 @@ export default function DayLearning({
         const res = await fetch(`/api/goals/${goalId}/day/${day}/video`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ language: targetLang, type: 'localized' }),
+          body: JSON.stringify({ language: targetLang, type: nextType }),
         })
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || 'Failed to fetch video')
         setContent(prev => prev ? { ...prev, video: data.video } : null)
         const langInfo = getLanguage(targetLang)
-        if (data.video?.localized) {
+        if (nextType === 'localized' && data.video?.localized) {
           notify(`Loaded verified ${langInfo.name} tutorial`, 'success')
+        } else if (nextType === 'localized' && data.video?.global) {
+          setSelectedVideoType('global')
+          notify(`No accurate ${langInfo.name} video found — showing best video instead`, 'info')
+        } else if (data.video) {
+          notify('Loaded best verified video tutorial', 'success')
         } else {
-          notify(`No verified ${langInfo.name} video found, fallback applied`, 'info')
+          notify('No verified tutorial video found for this topic', 'info')
         }
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not fetch language video', 'error')
@@ -276,24 +284,26 @@ export default function DayLearning({
                         </div>
                       </div>
                       <div className="flex items-center gap-2 w-full sm:w-auto">
-                        <select
-                          value={videoLanguage}
-                          onChange={(e) => setVideoLanguage(e.target.value)}
-                          className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none"
-                        >
-                          {INDIAN_LANGUAGES.map((lang) => (
-                            <option key={lang.code} value={lang.code} className="bg-slate-900 text-white">
-                              {lang.nativeName} ({lang.name})
-                            </option>
-                          ))}
-                        </select>
+                        {allowedLanguages.length > 1 && (
+                          <select
+                            value={videoLanguage}
+                            onChange={(e) => setVideoLanguageOverride(e.target.value)}
+                            className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none"
+                          >
+                            {allowedLanguages.map((lang) => (
+                              <option key={lang.code} value={lang.code} className="bg-slate-900 text-white">
+                                {lang.nativeName} ({lang.name})
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         <button
                           onClick={() => handleReverifyVideo()}
                           disabled={refreshingVideo}
                           className="btn-primary text-xs px-4 py-2 flex items-center gap-1.5 flex-shrink-0"
                         >
                           <Sparkles size={13} />
-                          {refreshingVideo ? 'Verifying with AI...' : 'Find Dual Videos'}
+                          {refreshingVideo ? 'Verifying with AI...' : 'Find Best Video'}
                         </button>
                       </div>
                     </div>
@@ -308,70 +318,82 @@ export default function DayLearning({
                     <div>
                       <div className="flex items-center gap-2 text-sm font-semibold text-white/90">
                         <PlayCircle size={16} className="text-red-400" />
-                        <span>Curated Video Tutorials</span>
+                        <span>Curated Video Tutorial</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/20 font-normal">
-                          Dual Track
+                          {regionalLangCode && localizedVid ? 'Dual Track' : 'AI Verified'}
                         </span>
                       </div>
                       <p className="text-[11px] text-white/40 mt-0.5">
-                        High-accuracy English masterclass + dedicated {currentLangInfo.name} tutorial
+                        {regionalLangCode
+                          ? localizedVid
+                            ? `Best English tutorial + ${getLanguage(regionalLangCode).name} tutorial`
+                            : `No accurate ${getLanguage(regionalLangCode).name} video found — showing best verified tutorial`
+                          : 'AI-verified best tutorial matching this roadmap lesson'}
                       </p>
                     </div>
 
                     {/* Switcher & Language Controls */}
                     <div className="flex items-center gap-2.5 flex-wrap">
-                      {/* Track Switcher */}
-                      <div className="inline-flex p-1 rounded-xl bg-black/40 border border-white/10">
-                        <button
-                          onClick={() => setSelectedVideoType('global')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                            selectedVideoType === 'global' || !localizedVid
-                              ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/20'
-                              : 'text-white/50 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          <span>🌐</span>
-                          <span>Best English Video</span>
-                        </button>
+                      {/* Track Switcher — only show dual switcher if user has a non-English starting language */}
+                      {regionalLangCode && (
+                        <div className="inline-flex p-1 rounded-xl bg-black/40 border border-white/10">
+                          <button
+                            onClick={() => setSelectedVideoType('global')}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
+                              selectedVideoType === 'global' || !localizedVid
+                                ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/20'
+                                : 'text-white/50 hover:text-white hover:bg-white/5'
+                            }`}
+                          >
+                            <span>🌐</span>
+                            <span>Best Video (English)</span>
+                          </button>
 
-                        <button
-                          onClick={() => {
-                            setSelectedVideoType('localized')
-                            if (!localizedVid) {
-                              handleFetchLanguageVideo(videoLanguage)
-                            }
-                          }}
-                          disabled={fetchingLanguageVideo}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                            selectedVideoType === 'localized' && localizedVid
-                              ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-md shadow-cyan-500/20'
-                              : 'text-white/50 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          <span>🗣️</span>
-                          <span>{currentLangInfo.name} Video</span>
-                          {!localizedVid && !fetchingLanguageVideo && (
-                            <span className="text-[10px] text-cyan-300/70 font-normal">(Get)</span>
+                          {localizedVid ? (
+                            <button
+                              onClick={() => setSelectedVideoType('localized')}
+                              disabled={fetchingLanguageVideo}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
+                                selectedVideoType === 'localized'
+                                  ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-md shadow-cyan-500/20'
+                                  : 'text-white/50 hover:text-white hover:bg-white/5'
+                              }`}
+                            >
+                              <span>🗣️</span>
+                              <span>{getLanguage(regionalLangCode).name} Video</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleFetchLanguageVideo(regionalLangCode)}
+                              disabled={fetchingLanguageVideo}
+                              title={`Try finding a ${getLanguage(regionalLangCode).name} video`}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 text-white/45 hover:text-white hover:bg-white/5 transition-all"
+                            >
+                              <span>🗣️</span>
+                              <span>Try {getLanguage(regionalLangCode).name}</span>
+                            </button>
                           )}
-                        </button>
-                      </div>
+                        </div>
+                      )}
 
-                      {/* Language Picker Dropdown */}
-                      <div className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-xl px-2.5 py-1.5">
-                        <span className="text-[11px] text-white/40">Language:</span>
-                        <select
-                          value={videoLanguage}
-                          onChange={(e) => handleFetchLanguageVideo(e.target.value)}
-                          disabled={fetchingLanguageVideo || refreshingVideo}
-                          className="bg-transparent text-xs text-white/90 font-medium focus:outline-none cursor-pointer"
-                        >
-                          {INDIAN_LANGUAGES.map((lang) => (
-                            <option key={lang.code} value={lang.code} className="bg-slate-900 text-white">
-                              {lang.nativeName} ({lang.name})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {/* Language Picker Dropdown — only 2 options (chosen language & English) */}
+                      {allowedLanguages.length > 1 && (
+                        <div className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-xl px-2.5 py-1.5">
+                          <span className="text-[11px] text-white/40">Language:</span>
+                          <select
+                            value={videoLanguage}
+                            onChange={(e) => handleFetchLanguageVideo(e.target.value)}
+                            disabled={fetchingLanguageVideo || refreshingVideo}
+                            className="bg-transparent text-xs text-white/90 font-medium focus:outline-none cursor-pointer"
+                          >
+                            {allowedLanguages.map((lang) => (
+                              <option key={lang.code} value={lang.code} className="bg-slate-900 text-white">
+                                {lang.nativeName} ({lang.name})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
                       {/* AI Re-verify Button */}
                       <button
@@ -414,8 +436,8 @@ export default function DayLearning({
                               : 'bg-orange-500/20 text-orange-300 border border-orange-500/30'
                           }`}>
                             {selectedVideoType === 'localized' && localizedVid
-                              ? `${currentLangInfo.name} Edition`
-                              : 'Global English Masterclass'}
+                              ? `${getLanguage(regionalLangCode || videoLanguage).name} Edition`
+                              : 'Best Verified Tutorial'}
                           </span>
                           <span className="truncate text-white/70 font-medium">
                             {activeVideo.title}

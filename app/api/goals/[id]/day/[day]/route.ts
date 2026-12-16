@@ -6,6 +6,7 @@ import { prisma, ensureDatabaseSchema } from '@/lib/prisma'
 import { gatherSources } from '@/lib/scrape'
 import { generateDayLesson } from '@/lib/groq'
 import { indexDayContent } from '@/lib/rag'
+import { setTaskCompletionTimestamp, syncGoalCompletionStatus } from '@/lib/roadmapAccess'
 import { logger } from '@/lib/logger'
 
 export const runtime = 'nodejs'
@@ -47,9 +48,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const topic = task?.title || `${goal.title} — day ${day}`
     const description = task?.description || ''
 
-    // Search and verify sources using goal title, category, description and language context
+    // Search and verify sources using goal title, phase, category, description and language context
     const sources = await gatherSources(topic, {
       goalTitle: goal.title,
+      phase: task?.phase ?? undefined,
       category: goal.category,
       description,
       language: goal.language,
@@ -108,12 +110,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const owned = await getOwnedTask(id, day, session.user.id)
     if (!owned?.task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+    const nextCompleted = typeof completed === 'boolean' ? completed : !owned.task.completed
     const task = await prisma.task.update({
       where: { id: owned.task.id },
-      data: { completed: typeof completed === 'boolean' ? completed : !owned.task.completed },
+      data: { completed: nextCompleted },
     })
+    await setTaskCompletionTimestamp(id, day, nextCompleted)
 
-    return NextResponse.json({ task })
+    const goalCompleted = await syncGoalCompletionStatus(id)
+
+    return NextResponse.json({ task, goalCompleted })
   } catch (error) {
     logger.error('DAY_LESSON', 'Day completion update error', error)
     return NextResponse.json({ error: 'Failed to update day progress' }, { status: 500 })
